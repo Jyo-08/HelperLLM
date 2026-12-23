@@ -3,26 +3,32 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Unified LLM Cost &amp; Latency Dashboard</title>
+  <title>HelperLLM — Cost &amp; Latency</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <style>
     :root {
-      --bg: #0b0f19;
-      --panel: #111827;
-      --panel-elev: #172033;
-      --border: #243047;
-      --text: #e5ecf6;
-      --muted: #8ea0ba;
-      --accent: #38bdf8;
-      --accent-hover: #0ea5e9;
-      --success: #22c55e;
-      --success-bg: rgba(34, 197, 94, 0.14);
-      --danger: #f87171;
-      --danger-bg: rgba(248, 113, 113, 0.14);
-      --warn: #fbbf24;
-      --radius: 12px;
+      --bg: #f7f6f3;
+      --surface: #ffffff;
+      --surface-hover: #f1efe9;
+      --border: #e6e4de;
+      --border-strong: #d3d0c7;
+      --text: #37352f;
+      --muted: #787774;
+      --subtle: #9b9a97;
+      --ink: #2f2d28;
+      --ink-hover: #1a1916;
+      --terracotta: #c96a4b;
+      --terracotta-soft: rgba(201, 106, 75, 0.11);
+      --success: #2f6f52;
+      --success-bg: #edf4f0;
+      --success-border: #cde0d5;
+      --danger: #b54545;
+      --danger-bg: #faefef;
+      --danger-border: #ebd0d0;
+      --radius: 10px;
+      --radius-sm: 7px;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
 
     * { box-sizing: border-box; }
@@ -35,7 +41,8 @@
       color: var(--text);
       font-family: var(--sans);
       font-size: 14px;
-      line-height: 1.5;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
     }
 
     /* Header */
@@ -44,133 +51,137 @@
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding: 14px 22px;
-      background: rgba(17, 24, 39, 0.92);
+      padding: 13px 28px;
+      background: rgba(255, 255, 255, 0.88);
       border-bottom: 1px solid var(--border);
       position: sticky;
       top: 0;
       z-index: 10;
-      backdrop-filter: blur(8px);
+      backdrop-filter: blur(10px);
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 11px;
     }
 
     .brand-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      background: var(--ink);
+      color: #fff;
       display: grid;
       place-items: center;
-      font-weight: 700;
-      color: #fff;
-      font-size: 14px;
-      letter-spacing: -0.5px;
+      font-weight: 600;
+      font-size: 12px;
+      letter-spacing: -0.02em;
     }
 
     .brand h1 {
       margin: 0;
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 600;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
+      color: var(--text);
     }
 
     .brand p {
       margin: 0;
-      font-size: 12px;
+      font-size: 11.5px;
       color: var(--muted);
     }
 
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 8px;
     }
 
     .status-chip {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 5px 11px;
+      padding: 5px 10px;
       border-radius: 999px;
       font-size: 12px;
-      background: var(--panel-elev);
+      background: var(--bg);
       border: 1px solid var(--border);
       color: var(--muted);
+      margin-right: 4px;
     }
 
     .status-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: var(--muted);
+      background: var(--subtle);
     }
 
-    .status-dot.online { background: var(--success); box-shadow: 0 0 8px rgba(34, 197, 94, 0.6); }
-    .status-dot.offline { background: var(--danger); box-shadow: 0 0 8px rgba(248, 113, 113, 0.6); }
+    .status-dot.online { background: var(--success); }
+    .status-dot.offline { background: var(--danger); }
 
     button {
       font-family: inherit;
       cursor: pointer;
-      border-radius: 8px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--border);
-      background: var(--panel-elev);
+      background: var(--surface);
       color: var(--text);
-      padding: 7px 13px;
-      font-size: 13px;
+      padding: 6px 12px;
+      font-size: 12.5px;
       font-weight: 500;
-      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
     }
 
     button:hover:not(:disabled) {
-      border-color: var(--accent);
-      background: #1d2940;
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
     }
 
     button:disabled {
-      opacity: 0.55;
+      opacity: 0.5;
       cursor: not-allowed;
     }
 
     button.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #06131f;
-      font-weight: 600;
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #ffffff;
+      padding: 7px 15px;
+      font-weight: 500;
     }
 
     button.primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-      border-color: var(--accent-hover);
+      background: var(--ink-hover);
+      border-color: var(--ink-hover);
     }
 
     button.danger {
       color: var(--danger);
-      border-color: rgba(248, 113, 113, 0.35);
-      background: rgba(248, 113, 113, 0.08);
+      border-color: var(--danger-border);
+      background: var(--surface);
     }
 
     button.danger:hover:not(:disabled) {
-      border-color: var(--danger);
-      background: rgba(248, 113, 113, 0.18);
+      background: var(--danger-bg);
+      border-color: #dfabab;
     }
 
-    /* Split-screen layout */
+    /* Split-screen workspace */
     main {
       display: grid;
-      grid-template-columns: minmax(340px, 40%) minmax(0, 60%);
-      gap: 18px;
-      padding: 18px 22px 28px;
-      max-width: 1680px;
+      grid-template-columns: minmax(340px, 39%) minmax(0, 61%);
+      gap: 20px;
+      padding: 22px 28px 36px;
+      max-width: 1580px;
       margin: 0 auto;
     }
 
     @media (max-width: 1024px) {
-      main { grid-template-columns: 1fr; }
+      main { grid-template-columns: 1fr; padding: 16px; }
+      header { padding: 12px 16px; }
     }
 
     .column {
@@ -181,143 +192,158 @@
     }
 
     .card {
-      background: var(--panel);
+      background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 18px 20px;
     }
 
     .card-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 12px;
+      gap: 10px;
+      margin-bottom: 14px;
     }
 
     .card-title {
       margin: 0;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
       color: var(--muted);
+    }
+
+    .hint {
+      font-size: 11.5px;
+      color: var(--subtle);
     }
 
     /* Prompt Tester */
     label {
       display: block;
       font-size: 12px;
+      font-weight: 500;
       color: var(--muted);
       margin-bottom: 6px;
     }
 
-    input[type="text"], textarea, select {
+    textarea, select {
       width: 100%;
       background: var(--bg);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
       font-family: inherit;
       font-size: 13.5px;
       outline: none;
-      transition: border-color 0.15s ease;
+      transition: border-color 0.14s ease, background 0.14s ease;
     }
 
-    input[type="text"]:focus, textarea:focus, select:focus {
-      border-color: var(--accent);
+    textarea:focus, select:focus {
+      background: var(--surface);
+      border-color: var(--border-strong);
+      box-shadow: 0 0 0 3px rgba(55, 53, 47, 0.06);
     }
 
     select {
       appearance: none;
       -webkit-appearance: none;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238ea0ba' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-color: var(--bg);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23787774' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
       background-repeat: no-repeat;
-      background-position: right 10px center;
+      background-position: right 11px center;
       padding-right: 34px;
       cursor: pointer;
     }
 
     select:hover {
-      border-color: #3a4c6e;
+      background-color: var(--surface-hover);
+      border-color: var(--border-strong);
     }
 
     textarea {
       resize: vertical;
-      min-height: 150px;
-      line-height: 1.5;
+      min-height: 158px;
+      line-height: 1.55;
     }
 
-    .field { margin-bottom: 12px; }
+    textarea::placeholder {
+      color: var(--subtle);
+    }
+
+    .field { margin-bottom: 14px; }
 
     .chips {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
     }
 
     .chip {
       font-size: 11.5px;
-      padding: 4px 9px;
+      padding: 4px 10px;
       border-radius: 999px;
-      background: var(--panel-elev);
+      background: var(--bg);
       border: 1px solid var(--border);
       color: var(--muted);
+      font-weight: 400;
     }
 
-    .chip:hover { color: var(--text); border-color: var(--accent); }
+    .chip:hover {
+      color: var(--text);
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
 
     .submit-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-    }
-
-    .hint {
-      font-size: 11.5px;
-      color: var(--muted);
+      padding-top: 4px;
     }
 
     .response-meta {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
     }
 
     .pill {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 3px 8px;
-      border-radius: 6px;
+      padding: 2px 8px;
+      border-radius: 5px;
       font-family: var(--mono);
-      font-size: 11.5px;
-      background: var(--panel-elev);
+      font-size: 11px;
+      background: var(--bg);
       border: 1px solid var(--border);
       color: var(--text);
     }
 
     .pill.success {
       background: var(--success-bg);
-      border-color: rgba(34, 197, 94, 0.35);
+      border-color: var(--success-border);
       color: var(--success);
     }
 
     .pill.error {
       background: var(--danger-bg);
-      border-color: rgba(248, 113, 113, 0.35);
+      border-color: var(--danger-border);
       color: var(--danger);
     }
 
     .response-body {
       background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
+      border-radius: var(--radius-sm);
+      padding: 14px;
       min-height: 150px;
       max-height: 360px;
       overflow-y: auto;
@@ -325,15 +351,17 @@
       word-break: break-word;
       font-size: 13.5px;
       color: var(--text);
+      line-height: 1.6;
     }
 
     .response-body.empty {
-      color: var(--muted);
-      font-style: italic;
+      color: var(--subtle);
+      font-style: normal;
     }
 
     .response-body.error {
-      border-color: rgba(248, 113, 113, 0.45);
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
       color: var(--danger);
       font-family: var(--mono);
       font-size: 12.5px;
@@ -341,14 +369,14 @@
 
     .spinner {
       display: inline-block;
-      width: 12px;
-      height: 12px;
-      border: 2px solid rgba(6, 19, 31, 0.3);
-      border-top-color: #06131f;
+      width: 11px;
+      height: 11px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #ffffff;
       border-radius: 50%;
       animation: spin 0.7s linear infinite;
       margin-right: 6px;
-      vertical-align: -2px;
+      vertical-align: -1.5px;
     }
 
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -365,31 +393,33 @@
     }
 
     .kpi-card {
-      background: var(--panel);
+      background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 14px;
+      padding: 15px 16px;
     }
 
     .kpi-label {
-      font-size: 11.5px;
+      font-size: 11px;
+      font-weight: 600;
       color: var(--muted);
       text-transform: uppercase;
-      letter-spacing: 0.04em;
-      margin-bottom: 6px;
+      letter-spacing: 0.055em;
+      margin-bottom: 8px;
     }
 
     .kpi-value {
       font-size: 22px;
-      font-weight: 700;
+      font-weight: 600;
       font-family: var(--mono);
-      letter-spacing: -0.02em;
+      letter-spacing: -0.03em;
+      color: var(--text);
       margin-bottom: 3px;
     }
 
     .kpi-sub {
       font-size: 11.5px;
-      color: var(--muted);
+      color: var(--subtle);
     }
 
     .kpi-sub.err { color: var(--danger); }
@@ -414,7 +444,7 @@
     /* Logs Table */
     .table-wrap {
       overflow-x: auto;
-      max-height: 330px;
+      max-height: 340px;
       overflow-y: auto;
     }
 
@@ -427,26 +457,27 @@
     th {
       text-align: left;
       padding: 8px 10px;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.055em;
       color: var(--muted);
       border-bottom: 1px solid var(--border);
       position: sticky;
       top: 0;
-      background: var(--panel);
+      background: var(--surface);
       white-space: nowrap;
     }
 
     td {
-      padding: 8px 10px;
-      border-bottom: 1px solid rgba(36, 48, 71, 0.55);
+      padding: 9px 10px;
+      border-bottom: 1px solid #f0eee9;
       vertical-align: middle;
       white-space: nowrap;
+      color: var(--text);
     }
 
-    td.mono { font-family: var(--mono); }
+    td.mono { font-family: var(--mono); font-size: 12px; }
 
     td.prompt-cell {
       max-width: 240px;
@@ -455,23 +486,23 @@
       color: var(--text);
     }
 
-    tr:hover td { background: rgba(56, 189, 248, 0.04); }
+    tr:hover td { background: var(--bg); }
+    tr:last-child td { border-bottom: none; }
 
     .empty-row {
       text-align: center;
-      color: var(--muted);
-      padding: 22px 10px;
-      font-style: italic;
+      color: var(--subtle);
+      padding: 26px 10px;
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <div class="brand-icon">LL</div>
+      <div class="brand-icon">H</div>
       <div>
-        <h1>Unified LLM Cost &amp; Latency Dashboard</h1>
-        <p>FastAPI Proxy &bull; SQLite Telemetry &bull; Local Ollama</p>
+        <h1>HelperLLM</h1>
+        <p>LLM Cost &amp; Latency &middot; FastAPI &amp; Local Ollama</p>
       </div>
     </div>
     <div class="header-actions">
@@ -503,7 +534,7 @@
 
           <div class="field">
             <label for="promptInput">Prompt</label>
-            <textarea id="promptInput" placeholder="Ask your local Ollama model anything..." required></textarea>
+            <textarea id="promptInput" placeholder="Write a prompt to test your local model..." required></textarea>
           </div>
 
           <div class="chips">
@@ -513,7 +544,7 @@
           </div>
 
           <div class="submit-row">
-            <span class="hint">Shortcut: Ctrl / Cmd + Enter</span>
+            <span class="hint">Ctrl / Cmd + Enter</span>
             <button id="sendBtn" class="primary" type="submit">Send Prompt</button>
           </div>
         </form>
@@ -525,7 +556,7 @@
           <span class="hint" id="responseTimestamp">—</span>
         </div>
         <div class="response-meta" id="responseMeta"></div>
-        <div class="response-body empty" id="responseBody">Submit a prompt to inspect the reply and per-call telemetry.</div>
+        <div class="response-body empty" id="responseBody">Submit a prompt to view the reply and per-call metrics.</div>
       </div>
     </section>
 
@@ -595,7 +626,7 @@
               </tr>
             </thead>
             <tbody id="logsTableBody">
-              <tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left!</td></tr>
+              <tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left.</td></tr>
             </tbody>
           </table>
         </div>
@@ -657,6 +688,14 @@
     }
 
     function initCharts() {
+      const commonTooltip = {
+        backgroundColor: '#2f2d28',
+        titleColor: '#ffffff',
+        bodyColor: '#f1efe9',
+        padding: 10,
+        cornerRadius: 6,
+      };
+
       const latencyCtx = document.getElementById('latencyChart').getContext('2d');
       latencyChart = new Chart(latencyCtx, {
         type: 'line',
@@ -665,15 +704,15 @@
           datasets: [{
             label: 'Latency (ms)',
             data: [],
-            borderColor: '#38bdf8',
-            backgroundColor: 'rgba(56, 189, 248, 0.14)',
+            borderColor: '#c96a4b',
+            backgroundColor: 'rgba(201, 106, 75, 0.09)',
             borderWidth: 2,
             fill: true,
             tension: 0.25,
             pointRadius: 4,
             pointHoverRadius: 6,
             pointBackgroundColor: [],
-            pointBorderColor: '#0b0f19',
+            pointBorderColor: '#ffffff',
             pointBorderWidth: 1.5,
           }],
         },
@@ -683,6 +722,7 @@
           plugins: {
             legend: { display: false },
             tooltip: {
+              ...commonTooltip,
               callbacks: {
                 afterLabel(ctx) {
                   const row = ctx.chart.$rows?.[ctx.dataIndex];
@@ -699,13 +739,15 @@
           },
           scales: {
             x: {
-              ticks: { color: '#8ea0ba', font: { size: 10 }, maxRotation: 0 },
-              grid: { color: 'rgba(36, 48, 71, 0.45)' },
+              ticks: { color: '#9b9a97', font: { size: 10 }, maxRotation: 0 },
+              grid: { color: '#f0eee9' },
+              border: { color: '#e6e4de' },
             },
             y: {
               beginAtZero: true,
-              ticks: { color: '#8ea0ba', font: { size: 10 } },
-              grid: { color: 'rgba(36, 48, 71, 0.45)' },
+              ticks: { color: '#9b9a97', font: { size: 10 } },
+              grid: { color: '#f0eee9' },
+              border: { color: '#e6e4de' },
             },
           },
         },
@@ -720,14 +762,14 @@
             label: 'Total Tokens',
             data: [],
             backgroundColor: [
-              'rgba(56, 189, 248, 0.78)',
-              'rgba(129, 140, 248, 0.78)',
-              'rgba(52, 211, 153, 0.78)',
-              'rgba(251, 191, 36, 0.78)',
-              'rgba(248, 113, 113, 0.78)',
+              '#5c5953',
+              '#c96a4b',
+              '#5b8a72',
+              '#c29147',
+              '#b56e78',
             ],
-            borderRadius: 6,
-            maxBarThickness: 48,
+            borderRadius: 5,
+            maxBarThickness: 44,
           }],
         },
         options: {
@@ -736,6 +778,7 @@
           plugins: {
             legend: { display: false },
             tooltip: {
+              ...commonTooltip,
               callbacks: {
                 afterLabel(ctx) {
                   const row = ctx.chart.$models?.[ctx.dataIndex];
@@ -751,13 +794,15 @@
           },
           scales: {
             x: {
-              ticks: { color: '#8ea0ba', font: { size: 10 } },
+              ticks: { color: '#787774', font: { size: 10 } },
               grid: { display: false },
+              border: { color: '#e6e4de' },
             },
             y: {
               beginAtZero: true,
-              ticks: { color: '#8ea0ba', font: { size: 10 } },
-              grid: { color: 'rgba(36, 48, 71, 0.45)' },
+              ticks: { color: '#9b9a97', font: { size: 10 } },
+              grid: { color: '#f0eee9' },
+              border: { color: '#e6e4de' },
             },
           },
         },
@@ -780,7 +825,7 @@
         const data = await res.json();
         els.ollamaDot.className = 'status-dot ' + (data.ollama_online ? 'online' : 'offline');
         els.ollamaText.textContent = data.ollama_online
-          ? `Ollama online (${data.models.length} model${data.models.length === 1 ? '' : 's'})`
+          ? `Ollama online (${data.models.length})`
           : 'Ollama offline';
 
         const previous = els.modelSelect.value;
@@ -837,17 +882,15 @@
       els.kpiAvgLatency.textContent = `avg: ${formatMs(stats.avg_latency_ms)}`;
       els.kpiCost.textContent = formatUsd(stats.total_cost_usd);
 
-      // Update latency line chart
       const recent = stats.recent_latencies || [];
       latencyChart.$rows = recent;
       latencyChart.data.labels = recent.map((r) => formatTime(r.timestamp));
       latencyChart.data.datasets[0].data = recent.map((r) => r.latency_ms);
       latencyChart.data.datasets[0].pointBackgroundColor = recent.map((r) =>
-        r.status === 'success' ? '#22c55e' : '#f87171'
+        r.status === 'success' ? '#2f6f52' : '#b54545'
       );
       latencyChart.update();
 
-      // Update tokens-by-model bar chart
       const byModel = stats.by_model || [];
       modelChart.$models = byModel;
       modelChart.data.labels = byModel.map((m) => m.model);
@@ -859,7 +902,7 @@
       els.logsCount.textContent = `${logs.length} record${logs.length === 1 ? '' : 's'}`;
       if (!logs.length) {
         els.logsTableBody.innerHTML =
-          '<tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left!</td></tr>';
+          '<tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left.</td></tr>';
         return;
       }
 
@@ -932,7 +975,6 @@
         });
         const data = await res.json();
         renderChatResult(data);
-        // Allow BackgroundTasks SQLite insert to finish before refreshing
         setTimeout(() => refreshDashboard().catch(console.error), 120);
       } catch (err) {
         renderChatResult({
@@ -952,13 +994,6 @@
       }
     }
 
-    // Event wiring
-    els.chatForm.addEventListener('submit', submitPrompt);
-    els.promptInput.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        submitPrompt(e);
-      }
-    });
     async function resetDatabase() {
       const ok = window.confirm('Clear all logged call history from llm_logs.db? This cannot be undone.');
       if (!ok) return;
@@ -979,6 +1014,12 @@
       }
     }
 
+    els.chatForm.addEventListener('submit', submitPrompt);
+    els.promptInput.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        submitPrompt(e);
+      }
+    });
     els.refreshBtn.addEventListener('click', () => {
       loadModels();
       refreshDashboard().catch(console.error);
@@ -991,7 +1032,6 @@
       });
     });
 
-    // Boot
     initCharts();
     loadModels();
     refreshDashboard().catch(console.error);
