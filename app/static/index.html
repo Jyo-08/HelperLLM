@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Unified LLM Cost &amp; Latency Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --panel: #111827;
+      --panel-elev: #172033;
+      --border: #243047;
+      --text: #e5ecf6;
+      --muted: #8ea0ba;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --success: #22c55e;
+      --success-bg: rgba(34, 197, 94, 0.14);
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.14);
+      --warn: #fbbf24;
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 22px;
+      background: rgba(17, 24, 39, 0.92);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      backdrop-filter: blur(8px);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      color: #fff;
+      font-size: 14px;
+      letter-spacing: -0.5px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--panel-elev);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    .status-dot.online { background: var(--success); box-shadow: 0 0 8px rgba(34, 197, 94, 0.6); }
+    .status-dot.offline { background: var(--danger); box-shadow: 0 0 8px rgba(248, 113, 113, 0.6); }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-elev);
+      color: var(--text);
+      padding: 7px 13px;
+      font-size: 13px;
+      font-weight: 500;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: #1d2940;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #06131f;
+      font-weight: 600;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    /* Split-screen layout */
+    main {
+      display: grid;
+      grid-template-columns: minmax(340px, 40%) minmax(0, 60%);
+      gap: 18px;
+      padding: 18px 22px 28px;
+      max-width: 1680px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 1024px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    /* Prompt Tester */
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    input[type="text"], textarea, select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-family: inherit;
+      font-size: 13.5px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    input[type="text"]:focus, textarea:focus, select:focus {
+      border-color: var(--accent);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 150px;
+      line-height: 1.5;
+    }
+
+    .field { margin-bottom: 12px; }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .chip {
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--panel-elev);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .chip:hover { color: var(--text); border-color: var(--accent); }
+
+    .submit-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hint {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .response-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--panel-elev);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .pill.success {
+      background: var(--success-bg);
+      border-color: rgba(34, 197, 94, 0.35);
+      color: var(--success);
+    }
+
+    .pill.error {
+      background: var(--danger-bg);
+      border-color: rgba(248, 113, 113, 0.35);
+      color: var(--danger);
+    }
+
+    .response-body {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 150px;
+      max-height: 360px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 13.5px;
+      color: var(--text);
+    }
+
+    .response-body.empty {
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    .response-body.error {
+      border-color: rgba(248, 113, 113, 0.45);
+      color: var(--danger);
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border: 2px solid rgba(6, 19, 31, 0.3);
+      border-top-color: #06131f;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      margin-right: 6px;
+      vertical-align: -2px;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 720px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+
+    .kpi-label {
+      font-size: 11.5px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+    }
+
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      font-family: var(--mono);
+      letter-spacing: -0.02em;
+      margin-bottom: 3px;
+    }
+
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .kpi-sub.err { color: var(--danger); }
+
+    /* Charts */
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 14px;
+    }
+
+    @media (max-width: 780px) {
+      .charts-grid { grid-template-columns: 1fr; }
+    }
+
+    .chart-wrap {
+      position: relative;
+      height: 220px;
+      width: 100%;
+    }
+
+    /* Logs Table */
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 330px;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th {
+      text-align: left;
+      padding: 8px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      background: var(--panel);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid rgba(36, 48, 71, 0.55);
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+
+    td.mono { font-family: var(--mono); }
+
+    td.prompt-cell {
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text);
+    }
+
+    tr:hover td { background: rgba(56, 189, 248, 0.04); }
+
+    .empty-row {
+      text-align: center;
+      color: var(--muted);
+      padding: 22px 10px;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">LL</div>
+      <div>
+        <h1>Unified LLM Cost &amp; Latency Dashboard</h1>
+        <p>FastAPI Proxy &bull; SQLite Telemetry &bull; Local Ollama</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="status-chip" id="ollamaStatus">
+        <span class="status-dot" id="ollamaDot"></span>
+        <span id="ollamaText">Checking Ollama...</span>
+      </span>
+      <button id="refreshBtn" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Left Pane: Prompt Tester -->
+    <section class="column">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Prompt Tester</h2>
+          <span class="hint">POST /chat</span>
+        </div>
+
+        <form id="chatForm">
+          <div class="field">
+            <label for="modelInput">Model (pick installed or type any name to test error logging)</label>
+            <input id="modelInput" type="text" list="modelOptions" value="qwen3.5:4b" autocomplete="off" required />
+            <datalist id="modelOptions"></datalist>
+          </div>
+
+          <div class="field">
+            <label for="promptInput">Prompt</label>
+            <textarea id="promptInput" placeholder="Ask your local Ollama model anything..." required></textarea>
+          </div>
+
+          <div class="chips">
+            <button type="button" class="chip" data-prompt="Explain what p95 latency means in 2 crisp sentences.">Explain p95 latency</button>
+            <button type="button" class="chip" data-prompt="Give 3 reasons SQLite WAL mode helps concurrent apps.">SQLite WAL mode</button>
+            <button type="button" class="chip" data-prompt="Write a concise Python function for binary search.">Binary search</button>
+          </div>
+
+          <div class="submit-row">
+            <span class="hint">Shortcut: Ctrl / Cmd + Enter</span>
+            <button id="sendBtn" class="primary" type="submit">Send Prompt</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Latest Response</h2>
+          <span class="hint" id="responseTimestamp">—</span>
+        </div>
+        <div class="response-meta" id="responseMeta"></div>
+        <div class="response-body empty" id="responseBody">Submit a prompt to inspect the reply and per-call telemetry.</div>
+      </div>
+    </section>
+
+    <!-- Right Pane: Live Observability Dashboard -->
+    <section class="column">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Calls</div>
+          <div class="kpi-value" id="kpiCalls">0</div>
+          <div class="kpi-sub" id="kpiErrors">0.0% error rate</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Tokens</div>
+          <div class="kpi-value" id="kpiTokens">0</div>
+          <div class="kpi-sub" id="kpiTokenSplit">0 in / 0 out</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">p95 Latency</div>
+          <div class="kpi-value" id="kpiP95">0 ms</div>
+          <div class="kpi-sub" id="kpiAvgLatency">avg: 0 ms</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Estimated Cost</div>
+          <div class="kpi-value" id="kpiCost">$0.0000</div>
+          <div class="kpi-sub">ref. USD pricing</div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Latency Over Time (ms)</h2>
+            <span class="hint">Recent 30 calls</span>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="latencyChart"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Tokens by Model</h2>
+            <span class="hint">Cumulative</span>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="modelChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Recent Call Logs</h2>
+          <span class="hint" id="logsCount">0 records</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Model</th>
+                <th>Prompt</th>
+                <th>Tokens (In/Out)</th>
+                <th>Latency</th>
+                <th>Cost (USD)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody">
+              <tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left!</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const els = {
+      ollamaDot: document.getElementById('ollamaDot'),
+      ollamaText: document.getElementById('ollamaText'),
+      refreshBtn: document.getElementById('refreshBtn'),
+      chatForm: document.getElementById('chatForm'),
+      modelInput: document.getElementById('modelInput'),
+      modelOptions: document.getElementById('modelOptions'),
+      promptInput: document.getElementById('promptInput'),
+      sendBtn: document.getElementById('sendBtn'),
+      responseMeta: document.getElementById('responseMeta'),
+      responseBody: document.getElementById('responseBody'),
+      responseTimestamp: document.getElementById('responseTimestamp'),
+      kpiCalls: document.getElementById('kpiCalls'),
+      kpiErrors: document.getElementById('kpiErrors'),
+      kpiTokens: document.getElementById('kpiTokens'),
+      kpiTokenSplit: document.getElementById('kpiTokenSplit'),
+      kpiP95: document.getElementById('kpiP95'),
+      kpiAvgLatency: document.getElementById('kpiAvgLatency'),
+      kpiCost: document.getElementById('kpiCost'),
+      logsCount: document.getElementById('logsCount'),
+      logsTableBody: document.getElementById('logsTableBody'),
+    };
+
+    let latencyChart = null;
+    let modelChart = null;
+
+    function formatUsd(val) {
+      const num = Number(val || 0);
+      if (num === 0) return '$0.0000';
+      if (num < 0.0001) return '$' + num.toFixed(6);
+      return '$' + num.toFixed(4);
+    }
+
+    function formatMs(val) {
+      const num = Number(val || 0);
+      if (num >= 1000) return (num / 1000).toFixed(2) + ' s';
+      return num.toFixed(0) + ' ms';
+    }
+
+    function formatTime(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text == null ? '' : String(text);
+      return div.innerHTML;
+    }
+
+    function initCharts() {
+      const latencyCtx = document.getElementById('latencyChart').getContext('2d');
+      latencyChart = new Chart(latencyCtx, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [{
+            label: 'Latency (ms)',
+            data: [],
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.14)',
+            borderWidth: 2,
+            fill: true,
+            tension: 0.25,
+            pointRadius: 4,
+            pointHoverRadius: 6,
+            pointBackgroundColor: [],
+            pointBorderColor: '#0b0f19',
+            pointBorderWidth: 1.5,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                afterLabel(ctx) {
+                  const row = ctx.chart.$rows?.[ctx.dataIndex];
+                  if (!row) return '';
+                  return [
+                    `Model: ${row.model}`,
+                    `Tokens: ${row.total_tokens}`,
+                    `Cost: ${formatUsd(row.estimated_cost_usd)}`,
+                    `Status: ${row.status}`,
+                  ];
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              ticks: { color: '#8ea0ba', font: { size: 10 }, maxRotation: 0 },
+              grid: { color: 'rgba(36, 48, 71, 0.45)' },
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: '#8ea0ba', font: { size: 10 } },
+              grid: { color: 'rgba(36, 48, 71, 0.45)' },
+            },
+          },
+        },
+      });
+
+      const modelCtx = document.getElementById('modelChart').getContext('2d');
+      modelChart = new Chart(modelCtx, {
+        type: 'bar',
+        data: {
+          labels: [],
+          datasets: [{
+            label: 'Total Tokens',
+            data: [],
+            backgroundColor: [
+              'rgba(56, 189, 248, 0.78)',
+              'rgba(129, 140, 248, 0.78)',
+              'rgba(52, 211, 153, 0.78)',
+              'rgba(251, 191, 36, 0.78)',
+              'rgba(248, 113, 113, 0.78)',
+            ],
+            borderRadius: 6,
+            maxBarThickness: 48,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                afterLabel(ctx) {
+                  const row = ctx.chart.$models?.[ctx.dataIndex];
+                  if (!row) return '';
+                  return [
+                    `Calls: ${row.calls}`,
+                    `Avg latency: ${formatMs(row.avg_latency_ms)}`,
+                    `Est. cost: ${formatUsd(row.total_cost_usd)}`,
+                  ];
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              ticks: { color: '#8ea0ba', font: { size: 10 } },
+              grid: { display: false },
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: '#8ea0ba', font: { size: 10 } },
+              grid: { color: 'rgba(36, 48, 71, 0.45)' },
+            },
+          },
+        },
+      });
+    }
+
+    async function loadModels() {
+      try {
+        const res = await fetch('/models');
+        const data = await res.json();
+        els.ollamaDot.className = 'status-dot ' + (data.ollama_online ? 'online' : 'offline');
+        els.ollamaText.textContent = data.ollama_online
+          ? `Ollama online (${data.models.length} model${data.models.length === 1 ? '' : 's'})`
+          : 'Ollama offline';
+
+        els.modelOptions.innerHTML = '';
+        (data.models || []).forEach((name) => {
+          const opt = document.createElement('option');
+          opt.value = name;
+          els.modelOptions.appendChild(opt);
+        });
+        if (data.models && data.models.length > 0 && !els.modelInput.value.trim()) {
+          els.modelInput.value = data.models[0];
+        }
+      } catch {
+        els.ollamaDot.className = 'status-dot offline';
+        els.ollamaText.textContent = 'Ollama unreachable';
+      }
+    }
+
+    function updateStatsUI(stats) {
+      els.kpiCalls.textContent = stats.total_calls.toLocaleString();
+      els.kpiErrors.textContent = `${stats.error_rate.toFixed(1)}% error rate (${stats.error_count})`;
+      els.kpiErrors.className = 'kpi-sub' + (stats.error_count > 0 ? ' err' : '');
+
+      els.kpiTokens.textContent = stats.total_tokens.toLocaleString();
+      els.kpiTokenSplit.textContent = `${stats.total_prompt_tokens.toLocaleString()} in / ${stats.total_completion_tokens.toLocaleString()} out`;
+
+      els.kpiP95.textContent = formatMs(stats.p95_latency_ms);
+      els.kpiAvgLatency.textContent = `avg: ${formatMs(stats.avg_latency_ms)}`;
+      els.kpiCost.textContent = formatUsd(stats.total_cost_usd);
+
+      // Update latency line chart
+      const recent = stats.recent_latencies || [];
+      latencyChart.$rows = recent;
+      latencyChart.data.labels = recent.map((r) => formatTime(r.timestamp));
+      latencyChart.data.datasets[0].data = recent.map((r) => r.latency_ms);
+      latencyChart.data.datasets[0].pointBackgroundColor = recent.map((r) =>
+        r.status === 'success' ? '#22c55e' : '#f87171'
+      );
+      latencyChart.update();
+
+      // Update tokens-by-model bar chart
+      const byModel = stats.by_model || [];
+      modelChart.$models = byModel;
+      modelChart.data.labels = byModel.map((m) => m.model);
+      modelChart.data.datasets[0].data = byModel.map((m) => m.total_tokens);
+      modelChart.update();
+    }
+
+    function updateLogsUI(logs) {
+      els.logsCount.textContent = `${logs.length} record${logs.length === 1 ? '' : 's'}`;
+      if (!logs.length) {
+        els.logsTableBody.innerHTML =
+          '<tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left!</td></tr>';
+        return;
+      }
+
+      els.logsTableBody.innerHTML = logs
+        .map((row) => {
+          const statusClass = row.status === 'success' ? 'success' : 'error';
+          const promptTitle = escapeHtml(row.prompt);
+          const promptPreview = escapeHtml(
+            row.prompt.length > 60 ? row.prompt.slice(0, 60) + '…' : row.prompt
+          );
+          return `
+            <tr>
+              <td class="mono">${escapeHtml(formatTime(row.timestamp))}</td>
+              <td class="mono">${escapeHtml(row.model)}</td>
+              <td class="prompt-cell" title="${promptTitle}">${promptPreview}</td>
+              <td class="mono">${row.total_tokens} (${row.prompt_tokens}/${row.completion_tokens})</td>
+              <td class="mono">${escapeHtml(formatMs(row.latency_ms))}</td>
+              <td class="mono">${escapeHtml(formatUsd(row.estimated_cost_usd))}</td>
+              <td><span class="pill ${statusClass}">${escapeHtml(row.status)}</span></td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    async function refreshDashboard() {
+      const [statsRes, logsRes] = await Promise.all([
+        fetch('/stats'),
+        fetch('/logs?limit=25'),
+      ]);
+      if (statsRes.ok) updateStatsUI(await statsRes.json());
+      if (logsRes.ok) {
+        const data = await logsRes.json();
+        updateLogsUI(data.logs || []);
+      }
+    }
+
+    function renderChatResult(data) {
+      const isOk = data.status === 'success';
+      els.responseTimestamp.textContent = formatTime(data.timestamp);
+      els.responseMeta.innerHTML = `
+        <span class="pill ${isOk ? 'success' : 'error'}">${escapeHtml(data.status)}</span>
+        <span class="pill">${escapeHtml(data.model)}</span>
+        <span class="pill">${escapeHtml(formatMs(data.latency_ms))}</span>
+        <span class="pill">${data.total_tokens} tok (${data.prompt_tokens} in / ${data.completion_tokens} out)</span>
+        <span class="pill">${escapeHtml(formatUsd(data.estimated_cost_usd))}</span>
+      `;
+      if (isOk) {
+        els.responseBody.className = 'response-body';
+        els.responseBody.textContent = data.reply || '(empty response)';
+      } else {
+        els.responseBody.className = 'response-body error';
+        els.responseBody.textContent = data.error || 'Unknown error from proxy.';
+      }
+    }
+
+    async function submitPrompt(event) {
+      event.preventDefault();
+      const prompt = els.promptInput.value.trim();
+      const model = els.modelInput.value.trim() || 'qwen3.5:4b';
+      if (!prompt) return;
+
+      els.sendBtn.disabled = true;
+      els.sendBtn.innerHTML = '<span class="spinner"></span>Running...';
+      try {
+        const res = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt, model }),
+        });
+        const data = await res.json();
+        renderChatResult(data);
+        // Allow BackgroundTasks SQLite insert to finish before refreshing
+        setTimeout(() => refreshDashboard().catch(console.error), 120);
+      } catch (err) {
+        renderChatResult({
+          status: 'error',
+          model,
+          latency_ms: 0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          estimated_cost_usd: 0,
+          timestamp: new Date().toISOString(),
+          error: 'Network error: ' + err.message,
+        });
+      } finally {
+        els.sendBtn.disabled = false;
+        els.sendBtn.textContent = 'Send Prompt';
+      }
+    }
+
+    // Event wiring
+    els.chatForm.addEventListener('submit', submitPrompt);
+    els.promptInput.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        submitPrompt(e);
+      }
+    });
+    els.refreshBtn.addEventListener('click', () => {
+      loadModels();
+      refreshDashboard().catch(console.error);
+    });
+    document.querySelectorAll('.chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        els.promptInput.value = chip.getAttribute('data-prompt') || '';
+        els.promptInput.focus();
+      });
+    });
+
+    // Boot
+    initCharts();
+    loadModels();
+    refreshDashboard().catch(console.error);
+  </script>
+</body>
+</html>
