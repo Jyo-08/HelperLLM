@@ -14,7 +14,7 @@ from fastapi import BackgroundTasks, FastAPI, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app.db import get_logs, get_stats, init_db, insert_log
+from app.db import clear_logs, get_logs, get_stats, init_db, insert_log
 from app.pricing import calculate_cost
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
@@ -229,3 +229,10 @@ def logs_endpoint(
 ) -> dict[str, Any]:
     """Return recent raw call records sorted newest-first."""
     return {"logs": get_logs(limit=limit)}
+
+
+@app.delete("/logs")
+def reset_logs_endpoint() -> dict[str, Any]:
+    """Clear all recorded call logs without touching the schema or app state."""
+    deleted = clear_logs()
+    return {"status": "ok", "deleted": deleted}

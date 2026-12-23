@@ -148,6 +148,17 @@
       border-color: var(--accent-hover);
     }
 
+    button.danger {
+      color: var(--danger);
+      border-color: rgba(248, 113, 113, 0.35);
+      background: rgba(248, 113, 113, 0.08);
+    }
+
+    button.danger:hover:not(:disabled) {
+      border-color: var(--danger);
+      background: rgba(248, 113, 113, 0.18);
+    }
+
     /* Split-screen layout */
     main {
       display: grid;
@@ -469,6 +480,7 @@
         <span id="ollamaText">Checking Ollama...</span>
       </span>
       <button id="refreshBtn" type="button">Refresh</button>
+      <button id="resetBtn" class="danger" type="button" title="Clear all logged test history from llm_logs.db">Reset DB</button>
     </div>
   </header>
 
@@ -596,6 +608,7 @@
       ollamaDot: document.getElementById('ollamaDot'),
       ollamaText: document.getElementById('ollamaText'),
       refreshBtn: document.getElementById('refreshBtn'),
+      resetBtn: document.getElementById('resetBtn'),
       chatForm: document.getElementById('chatForm'),
       modelSelect: document.getElementById('modelSelect'),
       promptInput: document.getElementById('promptInput'),
@@ -946,10 +959,31 @@
         submitPrompt(e);
       }
     });
+    async function resetDatabase() {
+      const ok = window.confirm('Clear all logged call history from llm_logs.db? This cannot be undone.');
+      if (!ok) return;
+
+      els.resetBtn.disabled = true;
+      try {
+        const res = await fetch('/logs', { method: 'DELETE' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        els.responseMeta.innerHTML = '';
+        els.responseTimestamp.textContent = '—';
+        els.responseBody.className = 'response-body empty';
+        els.responseBody.textContent = 'Database cleared. Submit a prompt to log fresh telemetry.';
+        await refreshDashboard();
+      } catch (err) {
+        window.alert('Failed to reset database: ' + err.message);
+      } finally {
+        els.resetBtn.disabled = false;
+      }
+    }
+
     els.refreshBtn.addEventListener('click', () => {
       loadModels();
       refreshDashboard().catch(console.error);
     });
+    els.resetBtn.addEventListener('click', resetDatabase);
     document.querySelectorAll('.chip').forEach((chip) => {
       chip.addEventListener('click', () => {
         els.promptInput.value = chip.getAttribute('data-prompt') || '';

@@ -206,3 +206,11 @@ def get_logs(
             (safe_limit,),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def clear_logs(db_path: Path | None = None) -> int:
+    """Delete all call records from llm_logs and reset the autoincrement counter."""
+    with _connect(db_path) as conn:
+        cursor = conn.execute("DELETE FROM llm_logs")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'llm_logs'")
+        return int(cursor.rowcount or 0)
