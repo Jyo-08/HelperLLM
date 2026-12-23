@@ -8,10 +8,12 @@ from __future__ import annotations
 
 # USD per 1,000,000 tokens
 MODEL_PRICING_USD_PER_1M: dict[str, dict[str, float]] = {
-    # Qwen family (includes locally installed qwen3.5:4b)
+    # Qwen family
+    "qwen2.5:0.5b": {"input": 0.03, "output": 0.06},
+    "qwen2.5:1.5b": {"input": 0.05, "output": 0.15},
+    "qwen2.5": {"input": 0.10, "output": 0.30},
     "qwen3.5:4b": {"input": 0.15, "output": 0.60},
     "qwen3.5": {"input": 0.15, "output": 0.60},
-    "qwen2.5": {"input": 0.10, "output": 0.30},
     # Llama family
     "llama3.2:1b": {"input": 0.05, "output": 0.10},
     "llama3.2:3b": {"input": 0.06, "output": 0.18},

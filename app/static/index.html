@@ -470,7 +470,7 @@
         <form id="chatForm">
           <div class="field">
             <label for="modelInput">Model (pick installed or type any name to test error logging)</label>
-            <input id="modelInput" type="text" list="modelOptions" value="qwen3.5:4b" autocomplete="off" required />
+            <input id="modelInput" type="text" list="modelOptions" value="qwen2.5:1.5b" autocomplete="off" required />
             <datalist id="modelOptions"></datalist>
           </div>
 
@@ -855,7 +855,7 @@
     async function submitPrompt(event) {
       event.preventDefault();
       const prompt = els.promptInput.value.trim();
-      const model = els.modelInput.value.trim() || 'qwen3.5:4b';
+      const model = els.modelInput.value.trim() || 'qwen2.5:1.5b';
       if (!prompt) return;
 
       els.sendBtn.disabled = true;

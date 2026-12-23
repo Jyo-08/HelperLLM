@@ -20,7 +20,7 @@ from app.pricing import calculate_cost
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 INDEX_FILE = STATIC_DIR / "index.html"
-REQUEST_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
+REQUEST_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "45"))
 
 
 @asynccontextmanager
@@ -40,9 +40,9 @@ app = FastAPI(
 class ChatRequest(BaseModel):
     prompt: str = Field(..., min_length=1, description="Prompt text to send to Ollama.")
     model: str = Field(
-        default="qwen3.5:4b",
+        default="qwen2.5:1.5b",
         min_length=1,
-        description="Local Ollama model name (e.g. qwen3.5:4b).",
+        description="Local Ollama model name (e.g. qwen2.5:1.5b or qwen2.5:0.5b).",
     )
 
 
@@ -90,14 +90,19 @@ def chat_proxy(
     timestamp = datetime.now(timezone.utc).isoformat()
     start = time.perf_counter()
 
+    ollama_payload: dict[str, Any] = {
+        "model": model,
+        "prompt": prompt,
+        "stream": False,
+    }
+    # Disable hidden reasoning chains on Qwen3 thinking models to reduce latency.
+    if "qwen3" in model.lower():
+        ollama_payload["think"] = False
+
     try:
         resp = requests.post(
             f"{OLLAMA_BASE_URL}/api/generate",
-            json={
-                "model": model,
-                "prompt": prompt,
-                "stream": False,
-            },
+            json=ollama_payload,
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
