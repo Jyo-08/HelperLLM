@@ -218,6 +218,20 @@
       border-color: var(--accent);
     }
 
+    select {
+      appearance: none;
+      -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238ea0ba' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 10px center;
+      padding-right: 34px;
+      cursor: pointer;
+    }
+
+    select:hover {
+      border-color: #3a4c6e;
+    }
+
     textarea {
       resize: vertical;
       min-height: 150px;
@@ -469,9 +483,10 @@
 
         <form id="chatForm">
           <div class="field">
-            <label for="modelInput">Model (pick installed or type any name to test error logging)</label>
-            <input id="modelInput" type="text" list="modelOptions" value="qwen2.5:1.5b" autocomplete="off" required />
-            <datalist id="modelOptions"></datalist>
+            <label for="modelSelect">Model</label>
+            <select id="modelSelect" required>
+              <option value="qwen2.5:1.5b">Loading installed models...</option>
+            </select>
           </div>
 
           <div class="field">
@@ -582,8 +597,7 @@
       ollamaText: document.getElementById('ollamaText'),
       refreshBtn: document.getElementById('refreshBtn'),
       chatForm: document.getElementById('chatForm'),
-      modelInput: document.getElementById('modelInput'),
-      modelOptions: document.getElementById('modelOptions'),
+      modelSelect: document.getElementById('modelSelect'),
       promptInput: document.getElementById('promptInput'),
       sendBtn: document.getElementById('sendBtn'),
       responseMeta: document.getElementById('responseMeta'),
@@ -737,6 +751,16 @@
       });
     }
 
+    function formatModelLabel(name) {
+      const n = name.toLowerCase();
+      if (n === 'qwen2.5:1.5b') return `${name}  ·  Recommended · Fast`;
+      if (n === 'qwen2.5:0.5b') return `${name}  ·  Ultra-fast`;
+      if (n === 'llama3.2:1b') return `${name}  ·  Meta · Fast`;
+      if (n.includes('embed')) return `${name}  ·  Embedding (error test)`;
+      if (n.includes('qwen3.5:4b')) return `${name}  ·  Heavy (4 GB RAM)`;
+      return name;
+    }
+
     async function loadModels() {
       try {
         const res = await fetch('/models');
@@ -746,14 +770,41 @@
           ? `Ollama online (${data.models.length} model${data.models.length === 1 ? '' : 's'})`
           : 'Ollama offline';
 
-        els.modelOptions.innerHTML = '';
-        (data.models || []).forEach((name) => {
+        const previous = els.modelSelect.value;
+        const models = data.models || [];
+        els.modelSelect.innerHTML = '';
+
+        if (!models.length) {
+          const opt = document.createElement('option');
+          opt.value = 'qwen2.5:1.5b';
+          opt.textContent = 'No models found (Ollama offline?)';
+          els.modelSelect.appendChild(opt);
+          return;
+        }
+
+        const preferredOrder = ['qwen2.5:1.5b', 'qwen2.5:0.5b', 'llama3.2:1b'];
+        const sorted = [...models].sort((a, b) => {
+          const ia = preferredOrder.indexOf(a);
+          const ib = preferredOrder.indexOf(b);
+          if (ia !== -1 && ib !== -1) return ia - ib;
+          if (ia !== -1) return -1;
+          if (ib !== -1) return 1;
+          return a.localeCompare(b);
+        });
+
+        sorted.forEach((name) => {
           const opt = document.createElement('option');
           opt.value = name;
-          els.modelOptions.appendChild(opt);
+          opt.textContent = formatModelLabel(name);
+          els.modelSelect.appendChild(opt);
         });
-        if (data.models && data.models.length > 0 && !els.modelInput.value.trim()) {
-          els.modelInput.value = data.models[0];
+
+        if (previous && sorted.includes(previous)) {
+          els.modelSelect.value = previous;
+        } else if (sorted.includes('qwen2.5:1.5b')) {
+          els.modelSelect.value = 'qwen2.5:1.5b';
+        } else {
+          els.modelSelect.value = sorted[0];
         }
       } catch {
         els.ollamaDot.className = 'status-dot offline';
@@ -855,7 +906,7 @@
     async function submitPrompt(event) {
       event.preventDefault();
       const prompt = els.promptInput.value.trim();
-      const model = els.modelInput.value.trim() || 'qwen2.5:1.5b';
+      const model = els.modelSelect.value || 'qwen2.5:1.5b';
       if (!prompt) return;
 
       els.sendBtn.disabled = true;
