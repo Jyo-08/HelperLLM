@@ -3,36 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HelperLLM — Cost &amp; Latency</title>
+  <title>HelperLLM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <style>
     :root {
-      --bg: #f4f1ea;
-      --surface: rgba(255, 255, 255, 0.58);
-      --surface-strong: rgba(255, 255, 255, 0.76);
-      --surface-hover: rgba(255, 255, 255, 0.85);
-      --border: rgba(255, 255, 255, 0.78);
-      --border-subtle: rgba(55, 53, 47, 0.09);
-      --border-strong: rgba(55, 53, 47, 0.22);
-      --glass-shadow: 0 8px 32px rgba(72, 62, 48, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.88);
-      --glass-shadow-hover: 0 12px 36px rgba(72, 62, 48, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-      --text: #37352f;
-      --muted: #6e6c67;
-      --subtle: #96938c;
-      --ink: #2f2d28;
-      --ink-hover: #1a1916;
-      --terracotta: #c96a4b;
-      --terracotta-soft: rgba(201, 106, 75, 0.11);
-      --success: #2f6f52;
-      --success-bg: rgba(237, 244, 240, 0.82);
-      --success-border: rgba(47, 111, 82, 0.22);
-      --danger: #b54545;
-      --danger-bg: rgba(250, 239, 239, 0.84);
-      --danger-border: rgba(181, 69, 69, 0.25);
-      --radius: 14px;
-      --radius-sm: 9px;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --paper: #f5f2ec;
+      --paper-deep: #ece7de;
+      --vellum: rgba(255, 253, 249, 0.72);
+      --vellum-solid: rgba(255, 253, 249, 0.90);
+      --hairline: rgba(38, 35, 31, 0.09);
+      --hairline-strong: rgba(38, 35, 31, 0.20);
+      --ink: #26231f;
+      --ink-soft: #5c574f;
+      --ink-muted: #8c857b;
+      --accent: #b85a3a;
+      --accent-soft: rgba(184, 90, 58, 0.09);
+      --ok: #2e664b;
+      --ok-bg: rgba(46, 102, 75, 0.08);
+      --err: #a33b3b;
+      --err-bg: rgba(163, 59, 59, 0.08);
+      --shadow: 0 1px 2px rgba(38, 35, 31, 0.04), 0 10px 30px rgba(38, 35, 31, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --serif: "Newsreader", Georgia, serif;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --r: 12px;
     }
 
     * { box-sizing: border-box; }
@@ -41,118 +38,112 @@
       margin: 0;
       padding: 0;
       min-height: 100%;
-      background-color: var(--bg);
-      background-image:
-        radial-gradient(at 10% 10%, rgba(233, 181, 148, 0.42) 0px, transparent 52%),
-        radial-gradient(at 90% 12%, rgba(186, 211, 193, 0.42) 0px, transparent 50%),
-        radial-gradient(at 78% 88%, rgba(238, 207, 158, 0.36) 0px, transparent 52%),
-        radial-gradient(at 18% 86%, rgba(224, 196, 196, 0.34) 0px, transparent 50%);
-      background-attachment: fixed;
-      color: var(--text);
+      color: var(--ink);
       font-family: var(--sans);
-      font-size: 14px;
-      line-height: 1.55;
+      font-size: 13.5px;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
+      background-color: var(--paper);
+      background-image:
+        radial-gradient(ellipse 60% 45% at 6% 0%, rgba(214, 188, 159, 0.30), transparent 70%),
+        radial-gradient(ellipse 55% 40% at 96% 6%, rgba(185, 200, 183, 0.28), transparent 68%),
+        radial-gradient(rgba(38, 35, 31, 0.045) 0.65px, transparent 0.65px);
+      background-size: 100% 100%, 100% 100%, 18px 18px;
+      background-attachment: fixed;
     }
 
-    /* Header */
+    /* Quiet editorial top bar */
     header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding: 13px 28px;
-      background: rgba(255, 255, 255, 0.56);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.72);
-      box-shadow: 0 4px 24px rgba(72, 62, 48, 0.05);
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      backdrop-filter: blur(20px) saturate(160%);
-      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      padding: 14px 32px;
+      background: rgba(245, 242, 236, 0.72);
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      border-bottom: 1px solid var(--hairline);
     }
 
-    .brand {
+    .wordmark {
       display: flex;
-      align-items: center;
-      gap: 11px;
+      align-items: baseline;
+      gap: 12px;
     }
 
-    .brand-icon {
-      width: 30px;
-      height: 30px;
-      border-radius: 7px;
-      background: var(--ink);
-      color: #fff;
-      display: grid;
-      place-items: center;
-      font-weight: 600;
-      font-size: 12px;
+    .wordmark h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 21px;
+      font-weight: 500;
       letter-spacing: -0.02em;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
     }
 
-    .brand h1 {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 600;
-      letter-spacing: -0.015em;
-      color: var(--text);
+    .mark {
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      background: var(--accent);
+      display: inline-block;
+      transform: rotate(45deg) translateY(-1px);
     }
 
-    .brand p {
-      margin: 0;
-      font-size: 11.5px;
-      color: var(--muted);
+    .wordmark span.tag {
+      font-size: 12px;
+      color: var(--ink-muted);
+      letter-spacing: 0.01em;
     }
 
-    .header-actions {
+    .header-right {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
     }
 
-    .status-chip {
+    .status-inline {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 5px 11px;
-      border-radius: 999px;
       font-size: 12px;
-      background: rgba(255, 255, 255, 0.62);
-      border: 1px solid var(--border-subtle);
-      color: var(--muted);
-      margin-right: 4px;
-      backdrop-filter: blur(10px);
+      color: var(--ink-soft);
+      padding-right: 12px;
+      border-right: 1px solid var(--hairline);
     }
 
-    .status-dot {
-      width: 7px;
-      height: 7px;
+    .dot {
+      width: 6.5px;
+      height: 6.5px;
       border-radius: 50%;
-      background: var(--subtle);
+      background: var(--ink-muted);
     }
-
-    .status-dot.online { background: var(--success); }
-    .status-dot.offline { background: var(--danger); }
+    .dot.online { background: var(--ok); }
+    .dot.offline { background: var(--err); }
 
     button {
       font-family: inherit;
-      cursor: pointer;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border-subtle);
-      background: rgba(255, 255, 255, 0.66);
-      color: var(--text);
-      padding: 6px 12px;
       font-size: 12.5px;
       font-weight: 500;
+      color: var(--ink-soft);
+      background: var(--vellum);
+      border: 1px solid var(--hairline);
+      border-radius: 7px;
+      padding: 6px 12px;
+      cursor: pointer;
       backdrop-filter: blur(8px);
-      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.14s ease;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
     }
 
     button:hover:not(:disabled) {
-      background: var(--surface-hover);
-      border-color: var(--border-strong);
-      box-shadow: 0 3px 12px rgba(72, 62, 48, 0.06);
+      color: var(--ink);
+      background: var(--vellum-solid);
+      border-color: var(--hairline-strong);
     }
 
     button:disabled {
@@ -163,318 +154,321 @@
     button.primary {
       background: var(--ink);
       border-color: var(--ink);
-      color: #ffffff;
-      padding: 7px 15px;
+      color: #fbf9f5;
+      padding: 8px 16px;
       font-weight: 500;
     }
 
     button.primary:hover:not(:disabled) {
-      background: var(--ink-hover);
-      border-color: var(--ink-hover);
+      background: #171512;
+      border-color: #171512;
+      color: #fff;
     }
 
-    button.danger {
-      color: var(--danger);
-      border-color: var(--danger-border);
-      background: rgba(255, 255, 255, 0.62);
+    button.subtle-danger {
+      background: transparent;
+      border-color: transparent;
+      color: var(--ink-muted);
     }
 
-    button.danger:hover:not(:disabled) {
-      background: var(--danger-bg);
-      border-color: #dfabab;
+    button.subtle-danger:hover:not(:disabled) {
+      color: var(--err);
+      background: var(--err-bg);
+      border-color: rgba(163, 59, 59, 0.18);
     }
 
-    /* Split-screen workspace */
+    /* Main split layout */
     main {
       display: grid;
-      grid-template-columns: minmax(340px, 39%) minmax(0, 61%);
-      gap: 20px;
-      padding: 22px 28px 36px;
-      max-width: 1580px;
+      grid-template-columns: minmax(340px, 37%) minmax(0, 63%);
+      gap: 22px;
+      max-width: 1460px;
       margin: 0 auto;
+      padding: 26px 32px 48px;
     }
 
     @media (max-width: 1024px) {
-      main { grid-template-columns: 1fr; padding: 16px; }
+      main { grid-template-columns: 1fr; padding: 18px 16px 36px; }
       header { padding: 12px 16px; }
+      .wordmark span.tag { display: none; }
     }
 
-    .column {
+    .col {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 18px;
       min-width: 0;
     }
 
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 18px 20px;
-      backdrop-filter: blur(18px) saturate(150%);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-      box-shadow: var(--glass-shadow);
+    .surface {
+      background: var(--vellum);
+      backdrop-filter: blur(16px) saturate(135%);
+      -webkit-backdrop-filter: blur(16px) saturate(135%);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r);
+      box-shadow: var(--shadow);
+      padding: 20px 22px;
     }
 
-    .card-header {
+    .section-head {
       display: flex;
-      align-items: center;
+      align-items: baseline;
       justify-content: space-between;
       gap: 10px;
       margin-bottom: 14px;
     }
 
-    .card-title {
+    .section-head h2 {
       margin: 0;
-      font-size: 12px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
+      font-family: var(--serif);
+      font-size: 16.5px;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: var(--ink);
     }
 
-    .hint {
-      font-size: 11.5px;
-      color: var(--subtle);
+    .meta-note {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
     }
 
-    /* Prompt Tester */
+    /* Prompt form */
     label {
       display: block;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 500;
-      color: var(--muted);
+      color: var(--ink-soft);
       margin-bottom: 6px;
     }
 
-    textarea, select {
+    .field { margin-bottom: 14px; }
+
+    select, textarea {
       width: 100%;
-      background: rgba(255, 255, 255, 0.56);
-      color: var(--text);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-sm);
-      padding: 9px 12px;
       font-family: inherit;
       font-size: 13.5px;
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.62);
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      padding: 9px 12px;
       outline: none;
-      backdrop-filter: blur(8px);
       transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
     }
 
-    textarea:focus, select:focus {
-      background: rgba(255, 255, 255, 0.86);
-      border-color: var(--border-strong);
-      box-shadow: 0 0 0 3px rgba(55, 53, 47, 0.06);
+    select:hover {
+      background: var(--vellum-solid);
+      border-color: var(--hairline-strong);
+    }
+
+    select:focus, textarea:focus {
+      background: #ffffff;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
     }
 
     select {
       appearance: none;
       -webkit-appearance: none;
-      background-color: rgba(255, 255, 255, 0.58);
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%236e6c67' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235c574f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
       background-repeat: no-repeat;
       background-position: right 11px center;
-      padding-right: 34px;
+      padding-right: 32px;
       cursor: pointer;
-    }
-
-    select:hover {
-      background-color: rgba(255, 255, 255, 0.82);
-      border-color: var(--border-strong);
     }
 
     textarea {
       resize: vertical;
-      min-height: 158px;
-      line-height: 1.55;
+      min-height: 152px;
+      line-height: 1.58;
     }
 
     textarea::placeholder {
-      color: var(--subtle);
+      color: var(--ink-muted);
     }
 
-    .field { margin-bottom: 14px; }
-
-    .chips {
+    .examples {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 14px;
+      align-items: center;
+      gap: 6px 12px;
+      margin: 0 0 16px;
+      font-size: 12px;
+      color: var(--ink-muted);
     }
 
-    .chip {
-      font-size: 11.5px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.56);
-      border: 1px solid var(--border-subtle);
-      color: var(--muted);
+    .example-link {
+      background: none;
+      border: none;
+      padding: 0;
+      font-size: 12px;
       font-weight: 400;
+      color: var(--ink-soft);
+      text-decoration: underline;
+      text-decoration-color: var(--hairline-strong);
+      text-underline-offset: 3px;
+      backdrop-filter: none;
     }
 
-    .chip:hover {
-      color: var(--text);
-      background: var(--surface-hover);
-      border-color: var(--border-strong);
+    .example-link:hover:not(:disabled) {
+      background: none;
+      border-color: transparent;
+      color: var(--accent);
+      text-decoration-color: var(--accent);
     }
 
-    .submit-row {
+    .form-footer {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding-top: 4px;
     }
 
-    .response-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 12px;
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 2px 8px;
-      border-radius: 6px;
+    .shortcut {
       font-family: var(--mono);
       font-size: 11px;
-      background: rgba(255, 255, 255, 0.62);
-      border: 1px solid var(--border-subtle);
-      color: var(--text);
-    }
-
-    .pill.success {
-      background: var(--success-bg);
-      border-color: var(--success-border);
-      color: var(--success);
-    }
-
-    .pill.error {
-      background: var(--danger-bg);
-      border-color: var(--danger-border);
-      color: var(--danger);
-    }
-
-    .response-body {
-      background: rgba(255, 255, 255, 0.52);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-sm);
-      padding: 14px;
-      min-height: 150px;
-      max-height: 360px;
-      overflow-y: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-      font-size: 13.5px;
-      color: var(--text);
-      line-height: 1.6;
-    }
-
-    .response-body.empty {
-      color: var(--subtle);
-      font-style: normal;
-    }
-
-    .response-body.error {
-      background: var(--danger-bg);
-      border-color: var(--danger-border);
-      color: var(--danger);
-      font-family: var(--mono);
-      font-size: 12.5px;
+      color: var(--ink-muted);
     }
 
     .spinner {
       display: inline-block;
       width: 11px;
       height: 11px;
-      border: 2px solid rgba(255, 255, 255, 0.35);
-      border-top-color: #ffffff;
+      border: 1.8px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #fff;
       border-radius: 50%;
       animation: spin 0.7s linear infinite;
-      margin-right: 6px;
+      margin-right: 7px;
       vertical-align: -1.5px;
     }
-
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    /* KPI Grid */
-    .kpi-grid {
+    /* Response readout */
+    .metrics-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding-bottom: 11px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--hairline);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-soft);
+    }
+
+    .metrics-strip:empty { display: none; }
+
+    .metrics-strip .state {
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-size: 10.5px;
+    }
+    .metrics-strip .state.success { color: var(--ok); }
+    .metrics-strip .state.error { color: var(--err); }
+
+    .reply-area {
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      min-height: 120px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .reply-area.empty {
+      color: var(--ink-muted);
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 14.5px;
+    }
+
+    .reply-area.error {
+      color: var(--err);
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--err-bg);
+      padding: 12px 14px;
+      border-radius: 8px;
+    }
+
+    /* Unified ledger KPI bar */
+    .ledger {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
+      padding: 0;
+      overflow: hidden;
     }
 
     @media (max-width: 720px) {
-      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
-    .kpi-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 15px 16px;
-      backdrop-filter: blur(18px) saturate(150%);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-      box-shadow: var(--glass-shadow);
-      transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+    .ledger-cell {
+      padding: 18px 20px;
+      border-right: 1px solid var(--hairline);
+    }
+    .ledger-cell:last-child { border-right: none; }
+
+    @media (max-width: 720px) {
+      .ledger-cell:nth-child(2) { border-right: none; }
+      .ledger-cell:nth-child(1),
+      .ledger-cell:nth-child(2) { border-bottom: 1px solid var(--hairline); }
     }
 
-    .kpi-card:hover {
-      transform: translateY(-2px);
-      background: var(--surface-strong);
-      box-shadow: var(--glass-shadow-hover);
-    }
-
-    .kpi-label {
+    .ledger-label {
       font-size: 11px;
-      font-weight: 600;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.055em;
-      margin-bottom: 8px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
     }
 
-    .kpi-value {
-      font-size: 22px;
-      font-weight: 600;
+    .ledger-num {
       font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 500;
       letter-spacing: -0.03em;
-      color: var(--text);
-      margin-bottom: 3px;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      line-height: 1.2;
     }
 
-    .kpi-sub {
-      font-size: 11.5px;
-      color: var(--subtle);
+    .ledger-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-top: 5px;
     }
 
-    .kpi-sub.err { color: var(--danger); }
+    .ledger-sub.err { color: var(--err); }
 
     /* Charts */
-    .charts-grid {
+    .charts-row {
       display: grid;
-      grid-template-columns: 1.3fr 1fr;
-      gap: 14px;
+      grid-template-columns: 1.32fr 1fr;
+      gap: 18px;
     }
 
     @media (max-width: 780px) {
-      .charts-grid { grid-template-columns: 1fr; }
+      .charts-row { grid-template-columns: 1fr; }
     }
 
-    .chart-wrap {
+    .chart-box {
       position: relative;
-      height: 220px;
+      height: 215px;
       width: 100%;
     }
 
-    /* Logs Table */
-    .table-wrap {
+    /* Call log table */
+    .table-scroll {
       overflow-x: auto;
-      max-height: 340px;
+      max-height: 330px;
       overflow-y: auto;
+      margin: 0 -6px;
+      padding: 0 6px;
     }
 
     table {
@@ -485,178 +479,213 @@
 
     th {
       text-align: left;
-      padding: 8px 10px;
       font-size: 10.5px;
-      font-weight: 600;
+      font-weight: 500;
+      letter-spacing: 0.04em;
       text-transform: uppercase;
-      letter-spacing: 0.055em;
-      color: var(--muted);
-      border-bottom: 1px solid var(--border-subtle);
+      color: var(--ink-muted);
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--hairline-strong);
       position: sticky;
       top: 0;
-      background: rgba(255, 255, 255, 0.72);
-      backdrop-filter: blur(12px);
+      background: rgba(252, 250, 246, 0.92);
+      backdrop-filter: blur(8px);
       white-space: nowrap;
+    }
+
+    th.num, td.num {
+      text-align: right;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
     }
 
     td {
-      padding: 9px 10px;
-      border-bottom: 1px solid rgba(55, 53, 47, 0.06);
-      vertical-align: middle;
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--hairline);
       white-space: nowrap;
-      color: var(--text);
+      color: var(--ink);
     }
 
-    td.mono { font-family: var(--mono); font-size: 12px; }
+    td.mono {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-soft);
+    }
 
-    td.prompt-cell {
-      max-width: 240px;
+    td.prompt {
+      max-width: 220px;
       overflow: hidden;
       text-overflow: ellipsis;
-      color: var(--text);
+      color: var(--ink);
     }
 
-    tr:hover td { background: rgba(255, 255, 255, 0.55); }
-    tr:last-child td { border-bottom: none; }
+    tbody tr:hover td {
+      background: rgba(255, 255, 255, 0.55);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .status-text {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+
+    .status-text::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+
+    .status-text.success { color: var(--ok); }
+    .status-text.success::before { background: var(--ok); }
+    .status-text.error { color: var(--err); }
+    .status-text.error::before { background: var(--err); }
 
     .empty-row {
       text-align: center;
-      color: var(--subtle);
-      padding: 26px 10px;
+      padding: 28px 10px;
+      color: var(--ink-muted);
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 14px;
     }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand">
-      <div class="brand-icon">H</div>
-      <div>
-        <h1>HelperLLM</h1>
-        <p>LLM Cost &amp; Latency &middot; FastAPI &amp; Local Ollama</p>
-      </div>
+    <div class="wordmark">
+      <h1><span class="mark"></span>HelperLLM</h1>
+      <span class="tag">Local model telemetry</span>
     </div>
-    <div class="header-actions">
-      <span class="status-chip" id="ollamaStatus">
-        <span class="status-dot" id="ollamaDot"></span>
-        <span id="ollamaText">Checking Ollama...</span>
-      </span>
+    <div class="header-right">
+      <div class="status-inline">
+        <span class="dot" id="ollamaDot"></span>
+        <span id="ollamaText">Checking Ollama</span>
+      </div>
       <button id="refreshBtn" type="button">Refresh</button>
-      <button id="resetBtn" class="danger" type="button" title="Clear all logged test history from llm_logs.db">Reset DB</button>
+      <button id="resetBtn" class="subtle-danger" type="button" title="Clear logged test history">Reset log</button>
     </div>
   </header>
 
   <main>
-    <!-- Left Pane: Prompt Tester -->
-    <section class="column">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Prompt Tester</h2>
-          <span class="hint">POST /chat</span>
+    <!-- Left column: Tester -->
+    <section class="col">
+      <div class="surface">
+        <div class="section-head">
+          <h2>Run a prompt</h2>
+          <span class="meta-note">POST /chat</span>
         </div>
 
         <form id="chatForm">
           <div class="field">
             <label for="modelSelect">Model</label>
             <select id="modelSelect" required>
-              <option value="qwen2.5:1.5b">Loading installed models...</option>
+              <option value="qwen2.5:1.5b">Loading models…</option>
             </select>
           </div>
 
           <div class="field">
             <label for="promptInput">Prompt</label>
-            <textarea id="promptInput" placeholder="Write a prompt to test your local model..." required></textarea>
+            <textarea id="promptInput" placeholder="Write a message to send through the proxy…" required></textarea>
           </div>
 
-          <div class="chips">
-            <button type="button" class="chip" data-prompt="Explain what p95 latency means in 2 crisp sentences.">Explain p95 latency</button>
-            <button type="button" class="chip" data-prompt="Give 3 reasons SQLite WAL mode helps concurrent apps.">SQLite WAL mode</button>
-            <button type="button" class="chip" data-prompt="Write a concise Python function for binary search.">Binary search</button>
+          <div class="examples">
+            <span>Try:</span>
+            <button type="button" class="example-link" data-prompt="Explain what p95 latency means in 2 crisp sentences.">p95 latency</button>
+            <button type="button" class="example-link" data-prompt="Give 3 reasons SQLite WAL mode helps concurrent apps.">SQLite WAL</button>
+            <button type="button" class="example-link" data-prompt="Write a concise Python function for binary search.">binary search</button>
           </div>
 
-          <div class="submit-row">
-            <span class="hint">Ctrl / Cmd + Enter</span>
-            <button id="sendBtn" class="primary" type="submit">Send Prompt</button>
+          <div class="form-footer">
+            <span class="shortcut">⌘ / Ctrl + Enter</span>
+            <button id="sendBtn" class="primary" type="submit">Send</button>
           </div>
         </form>
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Latest Response</h2>
-          <span class="hint" id="responseTimestamp">—</span>
+      <div class="surface">
+        <div class="section-head">
+          <h2>Output</h2>
+          <span class="meta-note" id="responseTimestamp">—</span>
         </div>
-        <div class="response-meta" id="responseMeta"></div>
-        <div class="response-body empty" id="responseBody">Submit a prompt to view the reply and per-call metrics.</div>
+        <div class="metrics-strip" id="responseMeta"></div>
+        <div class="reply-area empty" id="responseBody">Your model’s reply and per-call telemetry will appear here.</div>
       </div>
     </section>
 
-    <!-- Right Pane: Live Observability Dashboard -->
-    <section class="column">
-      <div class="kpi-grid">
-        <div class="kpi-card">
-          <div class="kpi-label">Total Calls</div>
-          <div class="kpi-value" id="kpiCalls">0</div>
-          <div class="kpi-sub" id="kpiErrors">0.0% error rate</div>
+    <!-- Right column: Observability -->
+    <section class="col">
+      <div class="surface ledger">
+        <div class="ledger-cell">
+          <div class="ledger-label">Calls</div>
+          <div class="ledger-num" id="kpiCalls">0</div>
+          <div class="ledger-sub" id="kpiErrors">0.0% errors</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Total Tokens</div>
-          <div class="kpi-value" id="kpiTokens">0</div>
-          <div class="kpi-sub" id="kpiTokenSplit">0 in / 0 out</div>
+        <div class="ledger-cell">
+          <div class="ledger-label">Tokens</div>
+          <div class="ledger-num" id="kpiTokens">0</div>
+          <div class="ledger-sub" id="kpiTokenSplit">0 in · 0 out</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">p95 Latency</div>
-          <div class="kpi-value" id="kpiP95">0 ms</div>
-          <div class="kpi-sub" id="kpiAvgLatency">avg: 0 ms</div>
+        <div class="ledger-cell">
+          <div class="ledger-label">p95 Latency</div>
+          <div class="ledger-num" id="kpiP95">0 ms</div>
+          <div class="ledger-sub" id="kpiAvgLatency">avg 0 ms</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Estimated Cost</div>
-          <div class="kpi-value" id="kpiCost">$0.0000</div>
-          <div class="kpi-sub">ref. USD pricing</div>
+        <div class="ledger-cell">
+          <div class="ledger-label">Est. Cost</div>
+          <div class="ledger-num" id="kpiCost">$0.0000</div>
+          <div class="ledger-sub">reference USD</div>
         </div>
       </div>
 
-      <div class="charts-grid">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Latency Over Time (ms)</h2>
-            <span class="hint">Recent 30 calls</span>
+      <div class="charts-row">
+        <div class="surface">
+          <div class="section-head">
+            <h2>Latency</h2>
+            <span class="meta-note">last 30 calls (ms)</span>
           </div>
-          <div class="chart-wrap">
+          <div class="chart-box">
             <canvas id="latencyChart"></canvas>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Tokens by Model</h2>
-            <span class="hint">Cumulative</span>
+        <div class="surface">
+          <div class="section-head">
+            <h2>Usage by model</h2>
+            <span class="meta-note">total tokens</span>
           </div>
-          <div class="chart-wrap">
+          <div class="chart-box">
             <canvas id="modelChart"></canvas>
           </div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Recent Call Logs</h2>
-          <span class="hint" id="logsCount">0 records</span>
+      <div class="surface">
+        <div class="section-head">
+          <h2>Call history</h2>
+          <span class="meta-note" id="logsCount">0 entries</span>
         </div>
-        <div class="table-wrap">
+        <div class="table-scroll">
           <table>
             <thead>
               <tr>
                 <th>Time</th>
                 <th>Model</th>
                 <th>Prompt</th>
-                <th>Tokens (In/Out)</th>
-                <th>Latency</th>
-                <th>Cost (USD)</th>
+                <th class="num">Tokens</th>
+                <th class="num">Latency</th>
+                <th class="num">Cost</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody id="logsTableBody">
-              <tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left.</td></tr>
+              <tr><td class="empty-row" colspan="7">No calls recorded yet.</td></tr>
             </tbody>
           </table>
         </div>
@@ -718,10 +747,12 @@
     }
 
     function initCharts() {
-      const commonTooltip = {
-        backgroundColor: '#2f2d28',
-        titleColor: '#ffffff',
-        bodyColor: '#f1efe9',
+      const tooltipStyle = {
+        backgroundColor: '#26231f',
+        titleColor: '#fbf9f5',
+        bodyColor: '#e9e4dc',
+        titleFont: { family: 'IBM Plex Mono', size: 11 },
+        bodyFont: { family: 'IBM Plex Mono', size: 11 },
         padding: 10,
         cornerRadius: 6,
       };
@@ -734,15 +765,15 @@
           datasets: [{
             label: 'Latency (ms)',
             data: [],
-            borderColor: '#c96a4b',
-            backgroundColor: 'rgba(201, 106, 75, 0.09)',
-            borderWidth: 2,
+            borderColor: '#b85a3a',
+            backgroundColor: 'rgba(184, 90, 58, 0.07)',
+            borderWidth: 1.75,
             fill: true,
-            tension: 0.25,
-            pointRadius: 4,
-            pointHoverRadius: 6,
+            tension: 0.28,
+            pointRadius: 3.5,
+            pointHoverRadius: 5.5,
             pointBackgroundColor: [],
-            pointBorderColor: '#ffffff',
+            pointBorderColor: '#fffdf9',
             pointBorderWidth: 1.5,
           }],
         },
@@ -752,16 +783,15 @@
           plugins: {
             legend: { display: false },
             tooltip: {
-              ...commonTooltip,
+              ...tooltipStyle,
               callbacks: {
                 afterLabel(ctx) {
                   const row = ctx.chart.$rows?.[ctx.dataIndex];
                   if (!row) return '';
                   return [
-                    `Model: ${row.model}`,
-                    `Tokens: ${row.total_tokens}`,
-                    `Cost: ${formatUsd(row.estimated_cost_usd)}`,
-                    `Status: ${row.status}`,
+                    `${row.model}`,
+                    `${row.total_tokens} tok · ${formatUsd(row.estimated_cost_usd)}`,
+                    `status: ${row.status}`,
                   ];
                 },
               },
@@ -769,15 +799,15 @@
           },
           scales: {
             x: {
-              ticks: { color: '#9b9a97', font: { size: 10 }, maxRotation: 0 },
-              grid: { color: '#f0eee9' },
-              border: { color: '#e6e4de' },
+              ticks: { color: '#8c857b', font: { family: 'IBM Plex Mono', size: 10 }, maxRotation: 0 },
+              grid: { display: false },
+              border: { color: 'rgba(38, 35, 31, 0.12)' },
             },
             y: {
               beginAtZero: true,
-              ticks: { color: '#9b9a97', font: { size: 10 } },
-              grid: { color: '#f0eee9' },
-              border: { color: '#e6e4de' },
+              ticks: { color: '#8c857b', font: { family: 'IBM Plex Mono', size: 10 } },
+              grid: { color: 'rgba(38, 35, 31, 0.055)' },
+              border: { display: false },
             },
           },
         },
@@ -789,17 +819,17 @@
         data: {
           labels: [],
           datasets: [{
-            label: 'Total Tokens',
+            label: 'Tokens',
             data: [],
             backgroundColor: [
-              '#5c5953',
-              '#c96a4b',
-              '#5b8a72',
-              '#c29147',
-              '#b56e78',
+              '#4a453e',
+              '#b85a3a',
+              '#5d7e6c',
+              '#b89254',
+              '#9e6b6b',
             ],
-            borderRadius: 5,
-            maxBarThickness: 44,
+            borderRadius: 4,
+            maxBarThickness: 38,
           }],
         },
         options: {
@@ -808,15 +838,15 @@
           plugins: {
             legend: { display: false },
             tooltip: {
-              ...commonTooltip,
+              ...tooltipStyle,
               callbacks: {
                 afterLabel(ctx) {
                   const row = ctx.chart.$models?.[ctx.dataIndex];
                   if (!row) return '';
                   return [
-                    `Calls: ${row.calls}`,
-                    `Avg latency: ${formatMs(row.avg_latency_ms)}`,
-                    `Est. cost: ${formatUsd(row.total_cost_usd)}`,
+                    `${row.calls} call${row.calls === 1 ? '' : 's'}`,
+                    `avg ${formatMs(row.avg_latency_ms)}`,
+                    `est. ${formatUsd(row.total_cost_usd)}`,
                   ];
                 },
               },
@@ -824,15 +854,15 @@
           },
           scales: {
             x: {
-              ticks: { color: '#787774', font: { size: 10 } },
+              ticks: { color: '#5c574f', font: { family: 'IBM Plex Mono', size: 10 } },
               grid: { display: false },
-              border: { color: '#e6e4de' },
+              border: { color: 'rgba(38, 35, 31, 0.12)' },
             },
             y: {
               beginAtZero: true,
-              ticks: { color: '#9b9a97', font: { size: 10 } },
-              grid: { color: '#f0eee9' },
-              border: { color: '#e6e4de' },
+              ticks: { color: '#8c857b', font: { family: 'IBM Plex Mono', size: 10 } },
+              grid: { color: 'rgba(38, 35, 31, 0.055)' },
+              border: { display: false },
             },
           },
         },
@@ -841,11 +871,11 @@
 
     function formatModelLabel(name) {
       const n = name.toLowerCase();
-      if (n === 'qwen2.5:1.5b') return `${name}  ·  Recommended · Fast`;
-      if (n === 'qwen2.5:0.5b') return `${name}  ·  Ultra-fast`;
-      if (n === 'llama3.2:1b') return `${name}  ·  Meta · Fast`;
-      if (n.includes('embed')) return `${name}  ·  Embedding (error test)`;
-      if (n.includes('qwen3.5:4b')) return `${name}  ·  Heavy (4 GB RAM)`;
+      if (n === 'qwen2.5:1.5b') return `${name} — default, fast`;
+      if (n === 'qwen2.5:0.5b') return `${name} — ultra-fast`;
+      if (n === 'llama3.2:1b') return `${name} — Meta, fast`;
+      if (n.includes('embed')) return `${name} — embedding (error test)`;
+      if (n.includes('qwen3.5:4b')) return `${name} — heavy (4 GB)`;
       return name;
     }
 
@@ -853,9 +883,9 @@
       try {
         const res = await fetch('/models');
         const data = await res.json();
-        els.ollamaDot.className = 'status-dot ' + (data.ollama_online ? 'online' : 'offline');
+        els.ollamaDot.className = 'dot ' + (data.ollama_online ? 'online' : 'offline');
         els.ollamaText.textContent = data.ollama_online
-          ? `Ollama online (${data.models.length})`
+          ? `${data.models.length} model${data.models.length === 1 ? '' : 's'} online`
           : 'Ollama offline';
 
         const previous = els.modelSelect.value;
@@ -865,7 +895,7 @@
         if (!models.length) {
           const opt = document.createElement('option');
           opt.value = 'qwen2.5:1.5b';
-          opt.textContent = 'No models found (Ollama offline?)';
+          opt.textContent = 'No models found';
           els.modelSelect.appendChild(opt);
           return;
         }
@@ -895,21 +925,21 @@
           els.modelSelect.value = sorted[0];
         }
       } catch {
-        els.ollamaDot.className = 'status-dot offline';
+        els.ollamaDot.className = 'dot offline';
         els.ollamaText.textContent = 'Ollama unreachable';
       }
     }
 
     function updateStatsUI(stats) {
       els.kpiCalls.textContent = stats.total_calls.toLocaleString();
-      els.kpiErrors.textContent = `${stats.error_rate.toFixed(1)}% error rate (${stats.error_count})`;
-      els.kpiErrors.className = 'kpi-sub' + (stats.error_count > 0 ? ' err' : '');
+      els.kpiErrors.textContent = `${stats.error_rate.toFixed(1)}% errors (${stats.error_count})`;
+      els.kpiErrors.className = 'ledger-sub' + (stats.error_count > 0 ? ' err' : '');
 
       els.kpiTokens.textContent = stats.total_tokens.toLocaleString();
-      els.kpiTokenSplit.textContent = `${stats.total_prompt_tokens.toLocaleString()} in / ${stats.total_completion_tokens.toLocaleString()} out`;
+      els.kpiTokenSplit.textContent = `${stats.total_prompt_tokens.toLocaleString()} in · ${stats.total_completion_tokens.toLocaleString()} out`;
 
       els.kpiP95.textContent = formatMs(stats.p95_latency_ms);
-      els.kpiAvgLatency.textContent = `avg: ${formatMs(stats.avg_latency_ms)}`;
+      els.kpiAvgLatency.textContent = `avg ${formatMs(stats.avg_latency_ms)}`;
       els.kpiCost.textContent = formatUsd(stats.total_cost_usd);
 
       const recent = stats.recent_latencies || [];
@@ -917,7 +947,7 @@
       latencyChart.data.labels = recent.map((r) => formatTime(r.timestamp));
       latencyChart.data.datasets[0].data = recent.map((r) => r.latency_ms);
       latencyChart.data.datasets[0].pointBackgroundColor = recent.map((r) =>
-        r.status === 'success' ? '#2f6f52' : '#b54545'
+        r.status === 'success' ? '#2e664b' : '#a33b3b'
       );
       latencyChart.update();
 
@@ -929,10 +959,10 @@
     }
 
     function updateLogsUI(logs) {
-      els.logsCount.textContent = `${logs.length} record${logs.length === 1 ? '' : 's'}`;
+      els.logsCount.textContent = `${logs.length} ${logs.length === 1 ? 'entry' : 'entries'}`;
       if (!logs.length) {
         els.logsTableBody.innerHTML =
-          '<tr><td class="empty-row" colspan="7">No calls logged yet. Send your first prompt on the left.</td></tr>';
+          '<tr><td class="empty-row" colspan="7">No calls recorded yet.</td></tr>';
         return;
       }
 
@@ -941,17 +971,17 @@
           const statusClass = row.status === 'success' ? 'success' : 'error';
           const promptTitle = escapeHtml(row.prompt);
           const promptPreview = escapeHtml(
-            row.prompt.length > 60 ? row.prompt.slice(0, 60) + '…' : row.prompt
+            row.prompt.length > 56 ? row.prompt.slice(0, 56) + '…' : row.prompt
           );
           return `
             <tr>
               <td class="mono">${escapeHtml(formatTime(row.timestamp))}</td>
               <td class="mono">${escapeHtml(row.model)}</td>
-              <td class="prompt-cell" title="${promptTitle}">${promptPreview}</td>
-              <td class="mono">${row.total_tokens} (${row.prompt_tokens}/${row.completion_tokens})</td>
-              <td class="mono">${escapeHtml(formatMs(row.latency_ms))}</td>
-              <td class="mono">${escapeHtml(formatUsd(row.estimated_cost_usd))}</td>
-              <td><span class="pill ${statusClass}">${escapeHtml(row.status)}</span></td>
+              <td class="prompt" title="${promptTitle}">${promptPreview}</td>
+              <td class="num">${row.total_tokens}</td>
+              <td class="num">${escapeHtml(formatMs(row.latency_ms))}</td>
+              <td class="num">${escapeHtml(formatUsd(row.estimated_cost_usd))}</td>
+              <td><span class="status-text ${statusClass}">${escapeHtml(row.status)}</span></td>
             </tr>
           `;
         })
@@ -974,17 +1004,17 @@
       const isOk = data.status === 'success';
       els.responseTimestamp.textContent = formatTime(data.timestamp);
       els.responseMeta.innerHTML = `
-        <span class="pill ${isOk ? 'success' : 'error'}">${escapeHtml(data.status)}</span>
-        <span class="pill">${escapeHtml(data.model)}</span>
-        <span class="pill">${escapeHtml(formatMs(data.latency_ms))}</span>
-        <span class="pill">${data.total_tokens} tok (${data.prompt_tokens} in / ${data.completion_tokens} out)</span>
-        <span class="pill">${escapeHtml(formatUsd(data.estimated_cost_usd))}</span>
+        <span class="state ${isOk ? 'success' : 'error'}">${escapeHtml(data.status)}</span>
+        <span>${escapeHtml(data.model)}</span>
+        <span>${escapeHtml(formatMs(data.latency_ms))}</span>
+        <span>${data.total_tokens} tok (${data.prompt_tokens}/${data.completion_tokens})</span>
+        <span>${escapeHtml(formatUsd(data.estimated_cost_usd))}</span>
       `;
       if (isOk) {
-        els.responseBody.className = 'response-body';
+        els.responseBody.className = 'reply-area';
         els.responseBody.textContent = data.reply || '(empty response)';
       } else {
-        els.responseBody.className = 'response-body error';
+        els.responseBody.className = 'reply-area error';
         els.responseBody.textContent = data.error || 'Unknown error from proxy.';
       }
     }
@@ -996,7 +1026,7 @@
       if (!prompt) return;
 
       els.sendBtn.disabled = true;
-      els.sendBtn.innerHTML = '<span class="spinner"></span>Running...';
+      els.sendBtn.innerHTML = '<span class="spinner"></span>Sending';
       try {
         const res = await fetch('/chat', {
           method: 'POST',
@@ -1020,7 +1050,7 @@
         });
       } finally {
         els.sendBtn.disabled = false;
-        els.sendBtn.textContent = 'Send Prompt';
+        els.sendBtn.textContent = 'Send';
       }
     }
 
@@ -1034,11 +1064,11 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         els.responseMeta.innerHTML = '';
         els.responseTimestamp.textContent = '—';
-        els.responseBody.className = 'response-body empty';
-        els.responseBody.textContent = 'Database cleared. Submit a prompt to log fresh telemetry.';
+        els.responseBody.className = 'reply-area empty';
+        els.responseBody.textContent = 'History cleared. Send a prompt to begin logging again.';
         await refreshDashboard();
       } catch (err) {
-        window.alert('Failed to reset database: ' + err.message);
+        window.alert('Failed to reset log: ' + err.message);
       } finally {
         els.resetBtn.disabled = false;
       }
@@ -1055,9 +1085,9 @@
       refreshDashboard().catch(console.error);
     });
     els.resetBtn.addEventListener('click', resetDatabase);
-    document.querySelectorAll('.chip').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        els.promptInput.value = chip.getAttribute('data-prompt') || '';
+    document.querySelectorAll('.example-link').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        els.promptInput.value = btn.getAttribute('data-prompt') || '';
         els.promptInput.focus();
       });
     });
