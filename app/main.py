@@ -1,0 +1,226 @@
+"""FastAPI middleware proxy and telemetry API for local Ollama models."""
+
+from __future__ import annotations
+
+import os
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+from fastapi import BackgroundTasks, FastAPI, Query
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+from app.db import get_logs, get_stats, init_db, insert_log
+from app.pricing import calculate_cost
+
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+INDEX_FILE = STATIC_DIR / "index.html"
+REQUEST_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="Unified LLM Cost & Latency Dashboard",
+    description="Lightweight FastAPI proxy logging Ollama latency, tokens, and estimated USD cost to SQLite.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+class ChatRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, description="Prompt text to send to Ollama.")
+    model: str = Field(
+        default="qwen3.5:4b",
+        min_length=1,
+        description="Local Ollama model name (e.g. qwen3.5:4b).",
+    )
+
+
+@app.get("/", response_model=None)
+def serve_ui() -> FileResponse | HTMLResponse:
+    """Serve the unified split-screen Prompt Tester + Live Dashboard UI."""
+    if INDEX_FILE.is_file():
+        return FileResponse(INDEX_FILE)
+    return HTMLResponse(
+        content=(
+            "<html><body style='font-family:system-ui;padding:2rem;'>"
+            "<h1>Unified LLM Cost &amp; Latency Dashboard</h1>"
+            "<p>Backend is running. Add <code>app/static/index.html</code> (Phase 4) "
+            "or inspect endpoints at <a href='/docs'>/docs</a>.</p>"
+            "</body></html>"
+        ),
+        status_code=200,
+    )
+
+
+@app.get("/models")
+def list_models() -> dict[str, Any]:
+    """Return locally installed Ollama models so the UI dropdown stays dynamic."""
+    try:
+        resp = requests.get(f"{OLLAMA_BASE_URL}/api/tags", timeout=5)
+        resp.raise_for_status()
+        payload = resp.json()
+        models = [
+            item.get("name")
+            for item in payload.get("models", [])
+            if item.get("name")
+        ]
+        return {"models": models, "ollama_online": True}
+    except requests.RequestException as exc:
+        return {"models": [], "ollama_online": False, "error": str(exc)}
+
+
+@app.post("/chat")
+def chat_proxy(
+    body: ChatRequest, background_tasks: BackgroundTasks
+) -> JSONResponse:
+    """Proxy a prompt to Ollama, return reply + metrics, and log asynchronously."""
+    model = body.model.strip()
+    prompt = body.prompt
+    timestamp = datetime.now(timezone.utc).isoformat()
+    start = time.perf_counter()
+
+    try:
+        resp = requests.post(
+            f"{OLLAMA_BASE_URL}/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "stream": False,
+            },
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+
+        if resp.status_code != 200:
+            try:
+                err_detail = resp.json().get("error") or resp.text
+            except ValueError:
+                err_detail = resp.text
+            error_message = f"Ollama HTTP {resp.status_code}: {err_detail}"
+
+            record = {
+                "timestamp": timestamp,
+                "model": model,
+                "prompt": prompt,
+                "response": None,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "latency_ms": latency_ms,
+                "estimated_cost_usd": 0.0,
+                "status": "error",
+                "error_message": error_message,
+            }
+            background_tasks.add_task(insert_log, record)
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "reply": None,
+                    "model": model,
+                    "latency_ms": latency_ms,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "estimated_cost_usd": 0.0,
+                    "status": "error",
+                    "error": error_message,
+                    "timestamp": timestamp,
+                },
+            )
+
+        data = resp.json()
+        reply = data.get("response", "")
+        prompt_tokens = int(data.get("prompt_eval_count") or 0)
+        completion_tokens = int(data.get("eval_count") or 0)
+        total_tokens = prompt_tokens + completion_tokens
+        estimated_cost_usd = calculate_cost(model, prompt_tokens, completion_tokens)
+
+        record = {
+            "timestamp": timestamp,
+            "model": model,
+            "prompt": prompt,
+            "response": reply,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+            "latency_ms": latency_ms,
+            "estimated_cost_usd": estimated_cost_usd,
+            "status": "success",
+            "error_message": None,
+        }
+        background_tasks.add_task(insert_log, record)
+
+        return JSONResponse(
+            status_code=200,
+            content={
+                "reply": reply,
+                "model": model,
+                "latency_ms": latency_ms,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
+                "estimated_cost_usd": estimated_cost_usd,
+                "status": "success",
+                "timestamp": timestamp,
+            },
+        )
+
+    except requests.RequestException as exc:
+        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+        error_message = f"Ollama connection error: {exc}"
+        record = {
+            "timestamp": timestamp,
+            "model": model,
+            "prompt": prompt,
+            "response": None,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "latency_ms": latency_ms,
+            "estimated_cost_usd": 0.0,
+            "status": "error",
+            "error_message": error_message,
+        }
+        background_tasks.add_task(insert_log, record)
+        return JSONResponse(
+            status_code=502,
+            content={
+                "reply": None,
+                "model": model,
+                "latency_ms": latency_ms,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "status": "error",
+                "error": error_message,
+                "timestamp": timestamp,
+            },
+        )
+
+
+@app.get("/stats")
+def stats_endpoint(
+    recent_limit: int = Query(default=30, ge=1, le=200),
+) -> dict[str, Any]:
+    """Return aggregated KPI metrics, per-model breakdown, and recent latency series."""
+    return get_stats(recent_limit=recent_limit)
+
+
+@app.get("/logs")
+def logs_endpoint(
+    limit: int = Query(default=25, ge=1, le=500),
+) -> dict[str, Any]:
+    """Return recent raw call records sorted newest-first."""
+    return {"logs": get_logs(limit=limit)}
