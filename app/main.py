@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app.db import clear_logs, get_logs, get_stats, init_db, insert_log
+from app.guardrails import scan_prompt
 from app.pricing import calculate_cost
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
@@ -89,6 +90,42 @@ def chat_proxy(
     prompt = body.prompt
     timestamp = datetime.now(timezone.utc).isoformat()
     start = time.perf_counter()
+
+    # Pre-flight guardrail scan: block malicious prompts before calling Ollama
+    guard = scan_prompt(prompt)
+    if guard["blocked"]:
+        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+        error_message = f"[{guard['category']}] {guard['reason']}"
+        record = {
+            "timestamp": timestamp,
+            "model": model,
+            "prompt": prompt,
+            "response": None,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "latency_ms": latency_ms,
+            "estimated_cost_usd": 0.0,
+            "status": "blocked",
+            "error_message": error_message,
+        }
+        background_tasks.add_task(insert_log, record)
+        return JSONResponse(
+            status_code=400,
+            content={
+                "reply": None,
+                "model": model,
+                "latency_ms": latency_ms,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "status": "blocked",
+                "error": error_message,
+                "guardrail": guard,
+                "timestamp": timestamp,
+            },
+        )
 
     ollama_payload: dict[str, Any] = {
         "model": model,

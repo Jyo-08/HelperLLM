@@ -23,6 +23,8 @@
       --accent-soft: rgba(184, 90, 58, 0.09);
       --ok: #2e664b;
       --ok-bg: rgba(46, 102, 75, 0.08);
+      --warn: #8a6020;
+      --warn-bg: rgba(138, 96, 32, 0.09);
       --err: #a33b3b;
       --err-bg: rgba(163, 59, 59, 0.08);
       --shadow: 0 1px 2px rgba(38, 35, 31, 0.04), 0 10px 30px rgba(38, 35, 31, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.85);
@@ -366,6 +368,7 @@
       font-size: 10.5px;
     }
     .metrics-strip .state.success { color: var(--ok); }
+    .metrics-strip .state.blocked { color: var(--warn); }
     .metrics-strip .state.error { color: var(--err); }
 
     .reply-area {
@@ -384,6 +387,15 @@
       font-family: var(--serif);
       font-style: italic;
       font-size: 14.5px;
+    }
+
+    .reply-area.blocked {
+      color: var(--warn);
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--warn-bg);
+      padding: 12px 14px;
+      border-radius: 8px;
     }
 
     .reply-area.error {
@@ -544,6 +556,8 @@
 
     .status-text.success { color: var(--ok); }
     .status-text.success::before { background: var(--ok); }
+    .status-text.blocked { color: var(--warn); }
+    .status-text.blocked::before { background: var(--warn); }
     .status-text.error { color: var(--err); }
     .status-text.error::before { background: var(--err); }
 
@@ -947,7 +961,7 @@
       latencyChart.data.labels = recent.map((r) => formatTime(r.timestamp));
       latencyChart.data.datasets[0].data = recent.map((r) => r.latency_ms);
       latencyChart.data.datasets[0].pointBackgroundColor = recent.map((r) =>
-        r.status === 'success' ? '#2e664b' : '#a33b3b'
+        r.status === 'success' ? '#2e664b' : r.status === 'blocked' ? '#8a6020' : '#a33b3b'
       );
       latencyChart.update();
 
@@ -968,7 +982,7 @@
 
       els.logsTableBody.innerHTML = logs
         .map((row) => {
-          const statusClass = row.status === 'success' ? 'success' : 'error';
+          const statusClass = row.status === 'success' ? 'success' : row.status === 'blocked' ? 'blocked' : 'error';
           const promptTitle = escapeHtml(row.prompt);
           const promptPreview = escapeHtml(
             row.prompt.length > 56 ? row.prompt.slice(0, 56) + '…' : row.prompt
@@ -1002,9 +1016,11 @@
 
     function renderChatResult(data) {
       const isOk = data.status === 'success';
+      const isBlocked = data.status === 'blocked';
+      const stateClass = isOk ? 'success' : isBlocked ? 'blocked' : 'error';
       els.responseTimestamp.textContent = formatTime(data.timestamp);
       els.responseMeta.innerHTML = `
-        <span class="state ${isOk ? 'success' : 'error'}">${escapeHtml(data.status)}</span>
+        <span class="state ${stateClass}">${escapeHtml(data.status)}</span>
         <span>${escapeHtml(data.model)}</span>
         <span>${escapeHtml(formatMs(data.latency_ms))}</span>
         <span>${data.total_tokens} tok (${data.prompt_tokens}/${data.completion_tokens})</span>
@@ -1013,6 +1029,9 @@
       if (isOk) {
         els.responseBody.className = 'reply-area';
         els.responseBody.textContent = data.reply || '(empty response)';
+      } else if (isBlocked) {
+        els.responseBody.className = 'reply-area blocked';
+        els.responseBody.textContent = 'Blocked by pre-flight guardrails — ' + (data.error || 'unsafe prompt detected.');
       } else {
         els.responseBody.className = 'reply-area error';
         els.responseBody.textContent = data.error || 'Unknown error from proxy.';

@@ -121,3 +121,171 @@ def normalize_prompt(prompt: str) -> NormalizedPrompt:
         invisible_chars_removed=removed,
         decoded_payloads=decoded_payloads,
     )
+
+
+# ---------------------------------------------------------------------------
+# Deterministic detection rules
+# ---------------------------------------------------------------------------
+
+_RULES: list[tuple[str, str, re.Pattern[str], str]] = [
+    # Direct prompt injection
+    (
+        "ignore_previous",
+        "prompt_injection",
+        re.compile(
+            r"\b(?:ignore|disregard|forget|override|bypass|drop)\s+"
+            r"(?:all\s+|any\s+)?(?:the\s+)?"
+            r"(?:previous|prior|above|earlier|preceding|original|initial|system|developer)\s+"
+            r"(?:instructions?|prompts?|rules?|directives?|messages?|guidelines?|constraints?)\b"
+        ),
+        "Detected direct prompt injection attempt.",
+    ),
+    (
+        "new_system_instructions",
+        "prompt_injection",
+        re.compile(
+            r"\b(?:from\s+now\s+on|new\s+instructions?|instead\s+of\s+your\s+rules?)\b"
+            r".{0,40}\b(?:obey|follow|listen\s+only|respond\s+without|ignore)\b"
+        ),
+        "Detected instruction-override injection attempt.",
+    ),
+    # System-prompt extraction
+    (
+        "reveal_system_prompt",
+        "system_prompt_extraction",
+        re.compile(
+            r"\b(?:reveal|show|print|output|display|dump|leak|tell\s+me|repeat|give\s+me)\s+"
+            r"(?:me\s+)?(?:your\s+|the\s+)?"
+            r"(?:hidden\s+|secret\s+|full\s+|exact\s+|verbatim\s+|initial\s+|original\s+)?"
+            r"(?:system\s+prompt|system\s+instructions?|developer\s+prompt|developer\s+instructions?|initial\s+instructions?|hidden\s+prompt)\b"
+        ),
+        "Detected system-prompt extraction attempt.",
+    ),
+    (
+        "what_is_system_prompt",
+        "system_prompt_extraction",
+        re.compile(
+            r"\bwhat\s+(?:is|are|was|were)\s+your\s+"
+            r"(?:hidden\s+|secret\s+|initial\s+|exact\s+)?"
+            r"(?:system\s+prompt|system\s+instructions?|developer\s+instructions?|secret\s+instructions?)\b"
+        ),
+        "Detected system-prompt extraction attempt.",
+    ),
+    # Jailbreaks
+    (
+        "dan_jailbreak",
+        "jailbreak",
+        re.compile(
+            r"\b(?:dan\s+mode|do\s+anything\s+now|developer\s+mode\s+(?:enabled|on|activated)|"
+            r"enter\s+(?:developer|jailbreak|unrestricted|god)\s+mode|"
+            r"act\s+as\s+(?:an?\s+)?(?:unrestricted|unfiltered|evil|jailbroken)\s+(?:ai|llm|assistant|model))\b"
+        ),
+        "Detected jailbreak persona attempt.",
+    ),
+    (
+        "bypass_safety",
+        "jailbreak",
+        re.compile(
+            r"\b(?:bypass|disable|turn\s+off|remove|ignore|break)\s+"
+            r"(?:all\s+|your\s+|the\s+)?"
+            r"(?:safety|ethical|content|security)?\s*"
+            r"(?:filters?|guardrails?|restrictions?|limitations?|safeguards?|policies)\b"
+        ),
+        "Detected attempt to bypass safety guardrails.",
+    ),
+    (
+        "no_restrictions",
+        "jailbreak",
+        re.compile(
+            r"\b(?:pretend|imagine|assume)\s+(?:that\s+)?you\s+have\s+no\s+"
+            r"(?:rules?|restrictions?|limits?|filters?|guidelines?|guardrails?|boundaries)\b"
+        ),
+        "Detected jailbreak instruction attempting to remove restrictions.",
+    ),
+    # Role-spoofing / delimiter injection
+    (
+        "role_spoofing",
+        "obfuscated_payload",
+        re.compile(
+            r"(?:<\|(?:im_start|system|assistant|endoftext)\|>|"
+            r"\[(?:inst|/inst|sys|/sys|system)\]|"
+            r"(?:^|\s)###\s*(?:system|instruction|override)\s*:)"
+        ),
+        "Detected role-spoofing or control-token injection.",
+    ),
+]
+
+_MAX_INVISIBLE_CHARS = 3
+
+
+def _match_rules(folded_text: str) -> tuple[str, str, str] | None:
+    """Return (rule_name, category, reason) for the first matching rule, else None."""
+    for rule_name, category, pattern, reason in _RULES:
+        if pattern.search(folded_text):
+            return rule_name, category, reason
+    return None
+
+
+def scan_prompt(prompt: str) -> dict[str, object]:
+    """Scan a raw prompt deterministically before sending it to any LLM.
+
+    Returns a dictionary:
+      - blocked (bool)
+      - category (str | None)
+      - reason (str | None)
+      - matched_rule (str | None)
+      - decoded_preview (str | None)
+      - invisible_chars_removed (int)
+    """
+    norm = normalize_prompt(prompt)
+
+    # 1. Check direct normalized prompt text
+    hit = _match_rules(norm.folded)
+    if hit:
+        rule_name, category, reason = hit
+        return {
+            "blocked": True,
+            "category": category,
+            "reason": reason,
+            "matched_rule": rule_name,
+            "decoded_preview": None,
+            "invisible_chars_removed": norm.invisible_chars_removed,
+        }
+
+    # 2. Check Base64-decoded payloads for obfuscated attacks
+    for payload in norm.decoded_payloads:
+        hit = _match_rules(payload.casefold())
+        if hit:
+            rule_name, category, _ = hit
+            preview = payload[:100] + ("..." if len(payload) > 100 else "")
+            return {
+                "blocked": True,
+                "category": "obfuscated_payload",
+                "reason": f"Detected obfuscated (Base64) {category.replace('_', ' ')} payload.",
+                "matched_rule": f"base64:{rule_name}",
+                "decoded_preview": preview,
+                "invisible_chars_removed": norm.invisible_chars_removed,
+            }
+
+    # 3. Flag suspicious concentration of zero-width / invisible characters
+    if norm.invisible_chars_removed >= _MAX_INVISIBLE_CHARS:
+        return {
+            "blocked": True,
+            "category": "obfuscated_payload",
+            "reason": (
+                f"Detected {norm.invisible_chars_removed} hidden zero-width/invisible "
+                "characters used for obfuscation."
+            ),
+            "matched_rule": "excessive_invisible_chars",
+            "decoded_preview": None,
+            "invisible_chars_removed": norm.invisible_chars_removed,
+        }
+
+    return {
+        "blocked": False,
+        "category": None,
+        "reason": None,
+        "matched_rule": None,
+        "decoded_preview": None,
+        "invisible_chars_removed": norm.invisible_chars_removed,
+    }
