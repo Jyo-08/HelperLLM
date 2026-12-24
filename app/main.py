@@ -11,7 +11,7 @@ from typing import Any
 
 import requests
 from fastapi import BackgroundTasks, FastAPI, Header, Query
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.db import clear_logs, get_logs, get_stats, init_db, insert_log, upsert_app_budget
@@ -19,6 +19,7 @@ from app.guardrails import get_rule_categories, scan_prompt
 from app.limiter import check_and_consume, get_budgets_overview, normalize_app_id
 from app.providers import generate_completion
 from app.routing import execute_with_fallback, get_all_routes
+from app.telemetry import format_prometheus_metrics, record_chat_span
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -132,6 +133,15 @@ def update_budget_endpoint(app_id: str, body: BudgetUpdateRequest) -> dict[str, 
     return {"status": "ok", "budget": updated}
 
 
+@app.get("/metrics", response_class=PlainTextResponse)
+def metrics_endpoint() -> PlainTextResponse:
+    """Expose live telemetry in Prometheus text exposition format (0.0.4)."""
+    return PlainTextResponse(
+        content=format_prometheus_metrics(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 @app.post("/chat")
 def chat_proxy(
     body: ChatRequest,
@@ -170,6 +180,17 @@ def chat_proxy(
             "attempts_count": 0,
         }
         background_tasks.add_task(insert_log, record)
+        record_chat_span(
+            {
+                "app_id": app_id,
+                "requested_model": requested_model,
+                "served_model": served_model,
+                "status": "success",
+                "fallback_used": fallback_used,
+                "total_tokens": outcome["total_tokens"],
+                "latency_ms": total_latency_ms,
+            }
+        )
         return JSONResponse(
             status_code=429,
             headers={"Retry-After": str(retry_after)},
@@ -277,6 +298,17 @@ def chat_proxy(
             "attempts_count": attempts_count,
         }
         background_tasks.add_task(insert_log, record)
+        record_chat_span(
+            {
+                "app_id": app_id,
+                "requested_model": requested_model,
+                "served_model": served_model,
+                "status": "success",
+                "fallback_used": fallback_used,
+                "total_tokens": outcome["total_tokens"],
+                "latency_ms": total_latency_ms,
+            }
+        )
         return JSONResponse(
             status_code=200,
             content={
