@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from app.db import clear_logs, get_logs, get_stats, init_db, insert_log
 from app.guardrails import get_rule_categories, scan_prompt
 from app.pricing import calculate_cost
+from app.routing import execute_with_fallback, get_all_routes, is_retryable_status
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -44,6 +45,14 @@ class ChatRequest(BaseModel):
         default="qwen2.5:1.5b",
         min_length=1,
         description="Local Ollama model name (e.g. qwen2.5:1.5b or qwen2.5:0.5b).",
+    )
+    enable_guardrails: bool = Field(
+        default=True,
+        description="Run deterministic pre-flight prompt guardrail scan before inference.",
+    )
+    enable_fallback: bool = Field(
+        default=True,
+        description="Automatically fail over down the configured routing chain on errors.",
     )
 
 
@@ -91,52 +100,14 @@ def guardrail_rules_endpoint() -> dict[str, Any]:
     }
 
 
-@app.post("/chat")
-def chat_proxy(
-    body: ChatRequest, background_tasks: BackgroundTasks
-) -> JSONResponse:
-    """Proxy a prompt to Ollama, return reply + metrics, and log asynchronously."""
-    model = body.model.strip()
-    prompt = body.prompt
-    timestamp = datetime.now(timezone.utc).isoformat()
-    start = time.perf_counter()
+@app.get("/routes")
+def routes_endpoint() -> dict[str, Any]:
+    """Return configured smart fallback routing chains."""
+    return {"routes": get_all_routes()}
 
-    # Pre-flight guardrail scan: block malicious prompts before calling Ollama
-    guard = scan_prompt(prompt)
-    if guard["blocked"]:
-        latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        error_message = f"[{guard['category']}] {guard['reason']}"
-        record = {
-            "timestamp": timestamp,
-            "model": model,
-            "prompt": prompt,
-            "response": None,
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "total_tokens": 0,
-            "latency_ms": latency_ms,
-            "estimated_cost_usd": 0.0,
-            "status": "blocked",
-            "error_message": error_message,
-        }
-        background_tasks.add_task(insert_log, record)
-        return JSONResponse(
-            status_code=400,
-            content={
-                "reply": None,
-                "model": model,
-                "latency_ms": latency_ms,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "estimated_cost_usd": 0.0,
-                "status": "blocked",
-                "error": error_message,
-                "guardrail": guard,
-                "timestamp": timestamp,
-            },
-        )
 
+def _call_ollama_once(model: str, prompt: str) -> dict[str, Any]:
+    """Send a single generate request to Ollama and normalize the outcome."""
     ollama_payload: dict[str, Any] = {
         "model": model,
         "prompt": prompt,
@@ -146,50 +117,26 @@ def chat_proxy(
     if "qwen3" in model.lower():
         ollama_payload["think"] = False
 
+    attempt_start = time.perf_counter()
     try:
         resp = requests.post(
             f"{OLLAMA_BASE_URL}/api/generate",
             json=ollama_payload,
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
-        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+        latency_ms = round((time.perf_counter() - attempt_start) * 1000, 2)
 
         if resp.status_code != 200:
             try:
                 err_detail = resp.json().get("error") or resp.text
             except ValueError:
                 err_detail = resp.text
-            error_message = f"Ollama HTTP {resp.status_code}: {err_detail}"
-
-            record = {
-                "timestamp": timestamp,
-                "model": model,
-                "prompt": prompt,
-                "response": None,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
+            return {
+                "ok": False,
+                "retryable": is_retryable_status(resp.status_code),
+                "error": f"Ollama HTTP {resp.status_code}: {err_detail}",
                 "latency_ms": latency_ms,
-                "estimated_cost_usd": 0.0,
-                "status": "error",
-                "error_message": error_message,
             }
-            background_tasks.add_task(insert_log, record)
-            return JSONResponse(
-                status_code=502,
-                content={
-                    "reply": None,
-                    "model": model,
-                    "latency_ms": latency_ms,
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "total_tokens": 0,
-                    "estimated_cost_usd": 0.0,
-                    "status": "error",
-                    "error": error_message,
-                    "timestamp": timestamp,
-                },
-            )
 
         data = resp.json()
         reply = data.get("response", "")
@@ -197,69 +144,172 @@ def chat_proxy(
         completion_tokens = int(data.get("eval_count") or 0)
         total_tokens = prompt_tokens + completion_tokens
         estimated_cost_usd = calculate_cost(model, prompt_tokens, completion_tokens)
-
-        record = {
-            "timestamp": timestamp,
-            "model": model,
-            "prompt": prompt,
-            "response": reply,
+        return {
+            "ok": True,
+            "reply": reply,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
-            "latency_ms": latency_ms,
             "estimated_cost_usd": estimated_cost_usd,
+            "latency_ms": latency_ms,
+            "error": None,
+        }
+    except requests.RequestException as exc:
+        latency_ms = round((time.perf_counter() - attempt_start) * 1000, 2)
+        return {
+            "ok": False,
+            "retryable": True,
+            "error": f"Ollama connection error: {exc}",
+            "latency_ms": latency_ms,
+        }
+
+
+@app.post("/chat")
+def chat_proxy(
+    body: ChatRequest, background_tasks: BackgroundTasks
+) -> JSONResponse:
+    """Proxy a prompt through guardrails and smart fallback routing, then log async."""
+    requested_model = body.model.strip()
+    prompt = body.prompt
+    timestamp = datetime.now(timezone.utc).isoformat()
+    start = time.perf_counter()
+
+    # Pre-flight guardrail scan: block malicious prompts before calling Ollama
+    if body.enable_guardrails:
+        guard = scan_prompt(prompt)
+        if guard["blocked"]:
+            latency_ms = round((time.perf_counter() - start) * 1000, 2)
+            error_message = f"[{guard['category']}] {guard['reason']}"
+            record = {
+                "timestamp": timestamp,
+                "model": requested_model,
+                "requested_model": requested_model,
+                "prompt": prompt,
+                "response": None,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "latency_ms": latency_ms,
+                "estimated_cost_usd": 0.0,
+                "status": "blocked",
+                "error_message": error_message,
+                "fallback_used": False,
+                "guardrail_category": guard["category"],
+                "attempts_count": 0,
+            }
+            background_tasks.add_task(insert_log, record)
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "reply": None,
+                    "model": requested_model,
+                    "requested_model": requested_model,
+                    "served_model": requested_model,
+                    "fallback_used": False,
+                    "attempts_count": 0,
+                    "attempts": [],
+                    "latency_ms": latency_ms,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "estimated_cost_usd": 0.0,
+                    "status": "blocked",
+                    "error": error_message,
+                    "guardrail": guard,
+                    "timestamp": timestamp,
+                },
+            )
+
+    routed = execute_with_fallback(
+        requested_model,
+        lambda candidate: _call_ollama_once(candidate, prompt),
+        enable_fallback=body.enable_fallback,
+    )
+    served_model = routed["served_model"]
+    fallback_used = bool(routed["fallback_used"])
+    attempts_count = int(routed["attempts_count"])
+    attempts = routed["attempts"]
+    total_latency_ms = round((time.perf_counter() - start) * 1000, 2)
+    outcome = routed["result"]
+
+    if routed["ok"]:
+        record = {
+            "timestamp": timestamp,
+            "model": served_model,
+            "requested_model": requested_model,
+            "prompt": prompt,
+            "response": outcome["reply"],
+            "prompt_tokens": outcome["prompt_tokens"],
+            "completion_tokens": outcome["completion_tokens"],
+            "total_tokens": outcome["total_tokens"],
+            "latency_ms": total_latency_ms,
+            "estimated_cost_usd": outcome["estimated_cost_usd"],
             "status": "success",
             "error_message": None,
+            "fallback_used": fallback_used,
+            "guardrail_category": None,
+            "attempts_count": attempts_count,
         }
         background_tasks.add_task(insert_log, record)
-
         return JSONResponse(
             status_code=200,
             content={
-                "reply": reply,
-                "model": model,
-                "latency_ms": latency_ms,
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "total_tokens": total_tokens,
-                "estimated_cost_usd": estimated_cost_usd,
+                "reply": outcome["reply"],
+                "model": served_model,
+                "requested_model": requested_model,
+                "served_model": served_model,
+                "fallback_used": fallback_used,
+                "attempts_count": attempts_count,
+                "attempts": attempts,
+                "latency_ms": total_latency_ms,
+                "prompt_tokens": outcome["prompt_tokens"],
+                "completion_tokens": outcome["completion_tokens"],
+                "total_tokens": outcome["total_tokens"],
+                "estimated_cost_usd": outcome["estimated_cost_usd"],
                 "status": "success",
                 "timestamp": timestamp,
             },
         )
 
-    except requests.RequestException as exc:
-        latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        error_message = f"Ollama connection error: {exc}"
-        record = {
-            "timestamp": timestamp,
-            "model": model,
-            "prompt": prompt,
-            "response": None,
+    error_message = outcome.get("error") or "All routed models failed."
+    record = {
+        "timestamp": timestamp,
+        "model": served_model,
+        "requested_model": requested_model,
+        "prompt": prompt,
+        "response": None,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "latency_ms": total_latency_ms,
+        "estimated_cost_usd": 0.0,
+        "status": "error",
+        "error_message": error_message,
+        "fallback_used": fallback_used,
+        "guardrail_category": None,
+        "attempts_count": attempts_count,
+    }
+    background_tasks.add_task(insert_log, record)
+    return JSONResponse(
+        status_code=502,
+        content={
+            "reply": None,
+            "model": served_model,
+            "requested_model": requested_model,
+            "served_model": served_model,
+            "fallback_used": fallback_used,
+            "attempts_count": attempts_count,
+            "attempts": attempts,
+            "latency_ms": total_latency_ms,
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "total_tokens": 0,
-            "latency_ms": latency_ms,
             "estimated_cost_usd": 0.0,
             "status": "error",
-            "error_message": error_message,
-        }
-        background_tasks.add_task(insert_log, record)
-        return JSONResponse(
-            status_code=502,
-            content={
-                "reply": None,
-                "model": model,
-                "latency_ms": latency_ms,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "estimated_cost_usd": 0.0,
-                "status": "error",
-                "error": error_message,
-                "timestamp": timestamp,
-            },
-        )
+            "error": error_message,
+            "timestamp": timestamp,
+        },
+    )
 
 
 @app.get("/stats")

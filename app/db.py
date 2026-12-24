@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS llm_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
     model TEXT NOT NULL,
+    requested_model TEXT,
     prompt TEXT NOT NULL,
     response TEXT,
     prompt_tokens INTEGER NOT NULL DEFAULT 0,
@@ -23,12 +24,23 @@ CREATE TABLE IF NOT EXISTS llm_logs (
     latency_ms REAL NOT NULL,
     estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
     status TEXT NOT NULL,
-    error_message TEXT
+    error_message TEXT,
+    fallback_used INTEGER NOT NULL DEFAULT 0,
+    guardrail_category TEXT,
+    attempts_count INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_llm_logs_timestamp ON llm_logs (timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_llm_logs_model ON llm_logs (model);
 """
+
+# Columns added in v2 — migrated idempotently for existing v1 databases
+_V2_MIGRATION_COLUMNS: list[tuple[str, str]] = [
+    ("requested_model", "TEXT"),
+    ("fallback_used", "INTEGER NOT NULL DEFAULT 0"),
+    ("guardrail_category", "TEXT"),
+    ("attempts_count", "INTEGER NOT NULL DEFAULT 1"),
+]
 
 
 def _connect(db_path: Path | None = None) -> sqlite3.Connection:
@@ -39,10 +51,20 @@ def _connect(db_path: Path | None = None) -> sqlite3.Connection:
 
 
 def init_db(db_path: Path | None = None) -> None:
-    """Initialize SQLite schema and enable WAL mode for concurrent reads/writes."""
+    """Initialize SQLite schema, enable WAL mode, and apply v2 column migrations."""
     with _connect(db_path) as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(_SCHEMA_SQL)
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(llm_logs)").fetchall()
+        }
+        for col_name, col_def in _V2_MIGRATION_COLUMNS:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE llm_logs ADD COLUMN {col_name} {col_def}")
+        conn.execute(
+            "UPDATE llm_logs SET requested_model = model WHERE requested_model IS NULL"
+        )
 
 
 def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
@@ -54,12 +76,19 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
         record.get("total_tokens", prompt_tokens + completion_tokens)
     )
 
+    model = str(record.get("model", ""))
+    requested_model = str(record.get("requested_model") or model)
+    fallback_used = 1 if record.get("fallback_used") else 0
+    guardrail_category = record.get("guardrail_category")
+    attempts_count = max(1, int(record.get("attempts_count", 1) or 1))
+
     with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO llm_logs (
                 timestamp,
                 model,
+                requested_model,
                 prompt,
                 response,
                 prompt_tokens,
@@ -68,12 +97,16 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
                 latency_ms,
                 estimated_cost_usd,
                 status,
-                error_message
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                error_message,
+                fallback_used,
+                guardrail_category,
+                attempts_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 timestamp,
-                str(record.get("model", "")),
+                model,
+                requested_model,
                 str(record.get("prompt", "")),
                 record.get("response"),
                 prompt_tokens,
@@ -83,6 +116,9 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
                 float(record.get("estimated_cost_usd", 0.0)),
                 str(record.get("status", "success")),
                 record.get("error_message"),
+                fallback_used,
+                guardrail_category,
+                attempts_count,
             ),
         )
 
@@ -109,7 +145,9 @@ def get_stats(
                 COALESCE(SUM(total_tokens), 0) AS total_tokens,
                 COALESCE(AVG(latency_ms), 0.0) AS avg_latency_ms,
                 COALESCE(SUM(estimated_cost_usd), 0.0) AS total_cost_usd,
-                COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) AS error_count
+                COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) AS error_count,
+                COALESCE(SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked_count,
+                COALESCE(SUM(CASE WHEN fallback_used = 1 AND status = 'success' THEN 1 ELSE 0 END), 0) AS fallback_count
             FROM llm_logs
             """
         ).fetchone()
@@ -136,7 +174,18 @@ def get_stats(
 
         recent_rows = conn.execute(
             """
-            SELECT id, timestamp, model, latency_ms, total_tokens, estimated_cost_usd, status
+            SELECT
+                id,
+                timestamp,
+                model,
+                requested_model,
+                latency_ms,
+                total_tokens,
+                estimated_cost_usd,
+                status,
+                fallback_used,
+                guardrail_category,
+                attempts_count
             FROM llm_logs
             ORDER BY id DESC
             LIMIT ?
@@ -146,7 +195,10 @@ def get_stats(
 
     total_calls = int(summary["total_calls"])
     error_count = int(summary["error_count"])
+    blocked_count = int(summary["blocked_count"])
+    fallback_count = int(summary["fallback_count"])
     error_rate = round((error_count / total_calls) * 100, 2) if total_calls else 0.0
+    blocked_rate = round((blocked_count / total_calls) * 100, 2) if total_calls else 0.0
 
     by_model = [
         {
@@ -173,6 +225,9 @@ def get_stats(
         "total_cost_usd": round(float(summary["total_cost_usd"]), 8),
         "error_count": error_count,
         "error_rate": error_rate,
+        "blocked_count": blocked_count,
+        "blocked_rate": blocked_rate,
+        "fallback_count": fallback_count,
         "by_model": by_model,
         "recent_latencies": recent_latencies,
     }
@@ -190,6 +245,7 @@ def get_logs(
                 id,
                 timestamp,
                 model,
+                requested_model,
                 prompt,
                 response,
                 prompt_tokens,
@@ -198,7 +254,10 @@ def get_logs(
                 latency_ms,
                 estimated_cost_usd,
                 status,
-                error_message
+                error_message,
+                fallback_used,
+                guardrail_category,
+                attempts_count
             FROM llm_logs
             ORDER BY id DESC
             LIMIT ?
