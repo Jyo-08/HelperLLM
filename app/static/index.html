@@ -779,16 +779,26 @@
           datasets: [{
             label: 'Latency (ms)',
             data: [],
-            borderColor: '#b85a3a',
-            backgroundColor: 'rgba(184, 90, 58, 0.07)',
-            borderWidth: 1.75,
+            borderColor: '#2e664b',
+            backgroundColor: 'rgba(46, 102, 75, 0.08)',
+            borderWidth: 2,
             fill: true,
             tension: 0.28,
-            pointRadius: 3.5,
-            pointHoverRadius: 5.5,
+            pointRadius: 4,
+            pointHoverRadius: 6,
             pointBackgroundColor: [],
             pointBorderColor: '#fffdf9',
             pointBorderWidth: 1.5,
+            segment: {
+              borderColor(ctx) {
+                const rows = ctx.chart.$rows || [];
+                const target = rows[ctx.p1DataIndex];
+                if (!target) return '#2e664b';
+                if (target.status === 'blocked') return '#8a6020';
+                if (target.status !== 'success') return '#a33b3b';
+                return '#2e664b';
+              },
+            },
           }],
         },
         options: {

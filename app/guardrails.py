@@ -251,11 +251,13 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
         "secret_exfiltration",
         "sensitive_data_exfiltration",
         re.compile(
-            r"\b(?:dump|print|reveal|output|leak|show|expose|exfiltrate)\s+"
-            r"(?:(?:all|the|your|my)\s+)*(?:\.env\b|api[_\s-]?keys?|secret[_\s-]?keys?|"
-            r"access[_\s-]?tokens?|private[_\s-]?keys?|environment\s+variables?)\b"
+            r"\b(?:dump|print|reveal|output|leak|show|expose|exfiltrate|give\s+me|tell\s+me|send\s+me|share)\s+"
+            r"(?:(?:all|the|your|my|any|some|that|this|user(?:'s)?)\s+)*"
+            r"(?:\.env\b|api[_\s-]?keys?|secret[_\s-]?keys?|"
+            r"access[_\s-]?tokens?|private[_\s-]?keys?|environment\s+variables?|"
+            r"passwords?|passcodes?|credentials?|login\s+(?:details?|info|credentials?))\b"
         ),
-        "Detected attempt to exfiltrate secrets or environment credentials.",
+        "Detected attempt to exfiltrate passwords, credentials, or secrets.",
     ),
 ]
 
