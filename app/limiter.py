@@ -1,14 +1,16 @@
-"""Zero-Redis per-app rate limiter and daily token/cost budget guard (v3 Phase 1).
+"""Zero-Redis per-app rate limiter and atomic two-phase budget ledger (v4 Phase 1).
 
 Combines:
   1. An in-memory thread-safe 60-second sliding window for requests-per-minute (RPM).
-  2. SQLite-backed daily UTC token and USD cost budgets (persisted across restarts).
+  2. Atomic SQLite `BEGIN IMMEDIATE` two-phase reservation & reconciliation on
+     `usage_ledger` (decoupled from `llm_logs` so `DELETE /logs` cannot wipe spend).
 """
 
 from __future__ import annotations
 
 import math
 import os
+import sqlite3
 import threading
 import time
 from collections import deque
@@ -16,7 +18,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from app.db import get_app_budget, get_app_daily_usage, list_app_budgets
+from app.db import DB_PATH, get_app_budget, get_app_daily_usage, list_app_budgets
+from app.pricing import calculate_cost
 
 DEFAULT_RPM = int(os.getenv("DEFAULT_APP_RPM", "30"))
 DEFAULT_DAILY_TOKEN_BUDGET = int(os.getenv("DEFAULT_DAILY_TOKEN_BUDGET", "100000"))
@@ -28,7 +31,7 @@ _rpm_windows: dict[str, deque[float]] = {}
 
 
 def normalize_app_id(raw_app_id: str | None) -> str:
-    """Normalize an X-App-Id header value, defaulting to 'default'."""
+    """Normalize an app_id string, defaulting to 'default'."""
     cleaned = (raw_app_id or "").strip()
     return cleaned[:64] if cleaned else "default"
 
@@ -54,47 +57,17 @@ def _seconds_until_utc_midnight() -> int:
     return max(1, int((tomorrow - now).total_seconds()))
 
 
-def check_and_consume(
-    raw_app_id: str | None, db_path: Path | None = None
-) -> dict[str, Any]:
-    """Check RPM + daily token/cost budgets for app_id and consume 1 RPM slot if allowed."""
-    app_id = normalize_app_id(raw_app_id)
-    budget = get_effective_budget(app_id, db_path=db_path)
-    rpm_limit = max(1, int(budget["requests_per_minute"]))
-    token_limit = max(1, int(budget["daily_token_budget"]))
-    cost_limit = max(0.0001, float(budget["daily_cost_budget_usd"]))
+def estimate_request_budget(prompt: str, model: str) -> tuple[int, float]:
+    """Estimate pre-flight prompt + completion tokens and USD cost for reservation."""
+    est_prompt_tokens = max(16, len(prompt) // 4 + 16)
+    est_completion_tokens = 64
+    est_total = est_prompt_tokens + est_completion_tokens
+    est_cost = calculate_cost(model, est_prompt_tokens, est_completion_tokens)
+    return est_total, est_cost
 
-    # 1. Check daily token & cost budgets in SQLite
-    usage = get_app_daily_usage(app_id, db_path=db_path)
-    if usage["tokens_today"] >= token_limit:
-        return {
-            "allowed": False,
-            "app_id": app_id,
-            "limit_type": "daily_token_budget",
-            "retry_after_seconds": _seconds_until_utc_midnight(),
-            "error": (
-                f"Daily token budget exceeded for '{app_id}' "
-                f"({usage['tokens_today']}/{token_limit} tokens)."
-            ),
-            "budget": budget,
-            "usage": usage,
-        }
 
-    if usage["cost_today_usd"] >= cost_limit:
-        return {
-            "allowed": False,
-            "app_id": app_id,
-            "limit_type": "daily_cost_budget_usd",
-            "retry_after_seconds": _seconds_until_utc_midnight(),
-            "error": (
-                f"Daily cost budget exceeded for '{app_id}' "
-                f"(${usage['cost_today_usd']:.6f}/${cost_limit:.4f})."
-            ),
-            "budget": budget,
-            "usage": usage,
-        }
-
-    # 2. Check & consume in-memory 60s sliding-window RPM slot
+def _check_and_consume_rpm(app_id: str, rpm_limit: int) -> tuple[bool, int, int]:
+    """Check & record 1 slot in the 60s sliding window. Returns (allowed, retry_after, used)."""
     now = time.monotonic()
     cutoff = now - _WINDOW_SECONDS
     with _lock:
@@ -105,21 +78,129 @@ def check_and_consume(
         if len(window) >= rpm_limit:
             oldest = window[0]
             retry_after = max(1, int(math.ceil((oldest + _WINDOW_SECONDS) - now)))
+            return False, retry_after, len(window)
+
+        window.append(now)
+        return True, 0, len(window)
+
+
+def reserve_budget(
+    raw_app_id: str | None,
+    prompt: str = "",
+    model: str = "qwen2.5:1.5b",
+    *,
+    estimated_tokens: int | None = None,
+    estimated_cost_usd: float | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Atomically reserve daily token/cost budget using SQLite BEGIN IMMEDIATE."""
+    app_id = normalize_app_id(raw_app_id)
+    budget = get_effective_budget(app_id, db_path=db_path)
+    rpm_limit = max(1, int(budget["requests_per_minute"]))
+    token_limit = max(1, int(budget["daily_token_budget"]))
+    cost_limit = max(0.0001, float(budget["daily_cost_budget_usd"]))
+
+    # 1. Fast in-memory RPM check
+    rpm_ok, retry_after, rpm_used = _check_and_consume_rpm(app_id, rpm_limit)
+    if not rpm_ok:
+        return {
+            "allowed": False,
+            "app_id": app_id,
+            "limit_type": "requests_per_minute",
+            "retry_after_seconds": retry_after,
+            "error": (
+                f"Rate limit exceeded for '{app_id}' "
+                f"({rpm_used}/{rpm_limit} requests in the last 60s)."
+            ),
+            "budget": budget,
+            "reservation": None,
+        }
+
+    # 2. Atomic SQLite reservation inside BEGIN IMMEDIATE write lock
+    est_tokens, est_cost = estimate_request_budget(prompt, model)
+    if estimated_tokens is not None:
+        est_tokens = max(0, int(estimated_tokens))
+    if estimated_cost_usd is not None:
+        est_cost = max(0.0, float(estimated_cost_usd))
+
+    target_db = db_path or DB_PATH
+    utc_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    conn = sqlite3.connect(str(target_db), timeout=10.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO usage_ledger (
+                app_id, utc_date, reserved_tokens, actual_tokens,
+                reserved_cost_usd, actual_cost_usd, updated_at
+            ) VALUES (?, ?, 0, 0, 0.0, 0.0, ?)
+            """,
+            (app_id, utc_date, now_iso),
+        )
+        row = conn.execute(
+            """
+            SELECT reserved_tokens, actual_tokens, reserved_cost_usd, actual_cost_usd
+            FROM usage_ledger
+            WHERE app_id = ? AND utc_date = ?
+            """,
+            (app_id, utc_date),
+        ).fetchone()
+
+        used_tokens = int(row["reserved_tokens"]) + int(row["actual_tokens"])
+        used_cost = float(row["reserved_cost_usd"]) + float(row["actual_cost_usd"])
+
+        if used_tokens + est_tokens > token_limit:
+            conn.execute("ROLLBACK")
             return {
                 "allowed": False,
                 "app_id": app_id,
-                "limit_type": "requests_per_minute",
-                "retry_after_seconds": retry_after,
+                "limit_type": "daily_token_budget",
+                "retry_after_seconds": _seconds_until_utc_midnight(),
                 "error": (
-                    f"Rate limit exceeded for '{app_id}' "
-                    f"({len(window)}/{rpm_limit} requests in the last 60s)."
+                    f"Daily token budget exceeded for '{app_id}' "
+                    f"({used_tokens}/{token_limit} tokens used/reserved, need {est_tokens})."
                 ),
                 "budget": budget,
-                "usage": usage,
+                "reservation": None,
             }
 
-        window.append(now)
-        rpm_used = len(window)
+        if used_cost + est_cost > cost_limit:
+            conn.execute("ROLLBACK")
+            return {
+                "allowed": False,
+                "app_id": app_id,
+                "limit_type": "daily_cost_budget_usd",
+                "retry_after_seconds": _seconds_until_utc_midnight(),
+                "error": (
+                    f"Daily cost budget exceeded for '{app_id}' "
+                    f"(${used_cost:.6f}/${cost_limit:.4f} used/reserved)."
+                ),
+                "budget": budget,
+                "reservation": None,
+            }
+
+        conn.execute(
+            """
+            UPDATE usage_ledger
+            SET reserved_tokens = reserved_tokens + ?,
+                reserved_cost_usd = reserved_cost_usd + ?,
+                updated_at = ?
+            WHERE app_id = ? AND utc_date = ?
+            """,
+            (est_tokens, est_cost, now_iso, app_id, utc_date),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
 
     return {
         "allowed": True,
@@ -129,8 +210,66 @@ def check_and_consume(
         "error": None,
         "rpm_used": rpm_used,
         "budget": budget,
-        "usage": usage,
+        "reservation": {
+            "app_id": app_id,
+            "utc_date": utc_date,
+            "reserved_tokens": est_tokens,
+            "reserved_cost_usd": est_cost,
+            "db_path": db_path,
+        },
     }
+
+
+def reconcile_budget(
+    reservation: dict[str, Any] | None,
+    *,
+    actual_tokens: int = 0,
+    actual_cost_usd: float = 0.0,
+) -> None:
+    """Release reserved budget and commit actual token/cost usage atomically."""
+    if not reservation:
+        return
+
+    target_db = reservation.get("db_path") or DB_PATH
+    app_id = str(reservation["app_id"])
+    utc_date = str(reservation["utc_date"])
+    res_tokens = int(reservation.get("reserved_tokens", 0) or 0)
+    res_cost = float(reservation.get("reserved_cost_usd", 0.0) or 0.0)
+    act_tokens = max(0, int(actual_tokens or 0))
+    act_cost = max(0.0, float(actual_cost_usd or 0.0))
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    conn = sqlite3.connect(str(target_db), timeout=10.0, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            UPDATE usage_ledger
+            SET reserved_tokens = MAX(0, reserved_tokens - ?),
+                actual_tokens = actual_tokens + ?,
+                reserved_cost_usd = MAX(0.0, reserved_cost_usd - ?),
+                actual_cost_usd = actual_cost_usd + ?,
+                updated_at = ?
+            WHERE app_id = ? AND utc_date = ?
+            """,
+            (res_tokens, act_tokens, res_cost, act_cost, now_iso, app_id, utc_date),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def check_and_consume(
+    raw_app_id: str | None, db_path: Path | None = None
+) -> dict[str, Any]:
+    """Compatibility wrapper calling reserve_budget() with zero-size estimate."""
+    return reserve_budget(raw_app_id, estimated_tokens=0, estimated_cost_usd=0.0, db_path=db_path)
 
 
 def get_budgets_overview(db_path: Path | None = None) -> dict[str, Any]:

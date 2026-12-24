@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.db import clear_logs, get_logs, get_stats, init_db, insert_log, upsert_app_budget
 from app.guardrails import get_rule_categories, scan_prompt
-from app.limiter import check_and_consume, get_budgets_overview, normalize_app_id
+from app.limiter import get_budgets_overview, normalize_app_id, reconcile_budget, reserve_budget
 from app.providers import generate_completion
 from app.routing import execute_with_fallback, get_all_routes
 from app.telemetry import format_prometheus_metrics, record_chat_span
@@ -155,8 +155,8 @@ def chat_proxy(
     timestamp = datetime.now(timezone.utc).isoformat()
     start = time.perf_counter()
 
-    # 1. Per-app rate limit & daily token/cost budget check
-    limit_check = check_and_consume(app_id)
+    # 1. Per-app RPM + atomic two-phase budget reservation
+    limit_check = reserve_budget(app_id, prompt=prompt, model=requested_model)
     if not limit_check["allowed"]:
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         retry_after = int(limit_check["retry_after_seconds"])
@@ -216,103 +216,151 @@ def chat_proxy(
             },
         )
 
-    # 2. Pre-flight guardrail scan: block malicious prompts before calling Ollama
-    if body.enable_guardrails:
-        guard = scan_prompt(prompt)
-        if guard["blocked"]:
-            latency_ms = round((time.perf_counter() - start) * 1000, 2)
-            error_message = f"[{guard['category']}] {guard['reason']}"
-            record = {
-                "timestamp": timestamp,
-                "app_id": app_id,
-                "model": requested_model,
-                "requested_model": requested_model,
-                "prompt": prompt,
-                "response": None,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "latency_ms": latency_ms,
-                "estimated_cost_usd": 0.0,
-                "status": "blocked",
-                "error_message": error_message,
-                "fallback_used": False,
-                "guardrail_category": guard["category"],
-                "attempts_count": 0,
-            }
-            background_tasks.add_task(insert_log, record)
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "reply": None,
+    reservation = limit_check.get("reservation")
+    actual_tokens = 0
+    actual_cost_usd = 0.0
+
+    try:
+        # 2. Pre-flight guardrail scan: block malicious prompts before calling upstream
+        if body.enable_guardrails:
+            guard = scan_prompt(prompt)
+            if guard["blocked"]:
+                latency_ms = round((time.perf_counter() - start) * 1000, 2)
+                error_message = f"[{guard['category']}] {guard['reason']}"
+                record = {
+                    "timestamp": timestamp,
                     "app_id": app_id,
                     "model": requested_model,
                     "requested_model": requested_model,
-                    "served_model": requested_model,
-                    "fallback_used": False,
-                    "attempts_count": 0,
-                    "attempts": [],
-                    "latency_ms": latency_ms,
+                    "prompt": prompt,
+                    "response": None,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "total_tokens": 0,
+                    "latency_ms": latency_ms,
                     "estimated_cost_usd": 0.0,
                     "status": "blocked",
-                    "error": error_message,
-                    "guardrail": guard,
+                    "error_message": error_message,
+                    "fallback_used": False,
+                    "guardrail_category": guard["category"],
+                    "attempts_count": 0,
+                }
+                background_tasks.add_task(insert_log, record)
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "reply": None,
+                        "app_id": app_id,
+                        "model": requested_model,
+                        "requested_model": requested_model,
+                        "served_model": requested_model,
+                        "fallback_used": False,
+                        "attempts_count": 0,
+                        "attempts": [],
+                        "latency_ms": latency_ms,
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                        "estimated_cost_usd": 0.0,
+                        "status": "blocked",
+                        "error": error_message,
+                        "guardrail": guard,
+                        "timestamp": timestamp,
+                    },
+                )
+
+        routed = execute_with_fallback(
+            requested_model,
+            lambda candidate: generate_completion(
+                candidate, prompt, timeout=REQUEST_TIMEOUT_SECONDS
+            ),
+            enable_fallback=body.enable_fallback,
+        )
+        served_model = routed["served_model"]
+        fallback_used = bool(routed["fallback_used"])
+        attempts_count = int(routed["attempts_count"])
+        attempts = routed["attempts"]
+        total_latency_ms = round((time.perf_counter() - start) * 1000, 2)
+        outcome = routed["result"]
+
+        if routed["ok"]:
+            actual_tokens = int(outcome["total_tokens"])
+            actual_cost_usd = float(outcome["estimated_cost_usd"])
+            record = {
+                "timestamp": timestamp,
+                "app_id": app_id,
+                "model": served_model,
+                "requested_model": requested_model,
+                "prompt": prompt,
+                "response": outcome["reply"],
+                "prompt_tokens": outcome["prompt_tokens"],
+                "completion_tokens": outcome["completion_tokens"],
+                "total_tokens": actual_tokens,
+                "latency_ms": total_latency_ms,
+                "estimated_cost_usd": actual_cost_usd,
+                "status": "success",
+                "error_message": None,
+                "fallback_used": fallback_used,
+                "guardrail_category": None,
+                "attempts_count": attempts_count,
+            }
+            background_tasks.add_task(insert_log, record)
+            record_chat_span(
+                {
+                    "app_id": app_id,
+                    "requested_model": requested_model,
+                    "served_model": served_model,
+                    "status": "success",
+                    "fallback_used": fallback_used,
+                    "total_tokens": actual_tokens,
+                    "latency_ms": total_latency_ms,
+                }
+            )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "reply": outcome["reply"],
+                    "app_id": app_id,
+                    "model": served_model,
+                    "requested_model": requested_model,
+                    "served_model": served_model,
+                    "fallback_used": fallback_used,
+                    "attempts_count": attempts_count,
+                    "attempts": attempts,
+                    "latency_ms": total_latency_ms,
+                    "prompt_tokens": outcome["prompt_tokens"],
+                    "completion_tokens": outcome["completion_tokens"],
+                    "total_tokens": actual_tokens,
+                    "estimated_cost_usd": actual_cost_usd,
+                    "status": "success",
                     "timestamp": timestamp,
                 },
             )
 
-    routed = execute_with_fallback(
-        requested_model,
-        lambda candidate: generate_completion(
-            candidate, prompt, timeout=REQUEST_TIMEOUT_SECONDS
-        ),
-        enable_fallback=body.enable_fallback,
-    )
-    served_model = routed["served_model"]
-    fallback_used = bool(routed["fallback_used"])
-    attempts_count = int(routed["attempts_count"])
-    attempts = routed["attempts"]
-    total_latency_ms = round((time.perf_counter() - start) * 1000, 2)
-    outcome = routed["result"]
-
-    if routed["ok"]:
+        error_message = outcome.get("error") or "All routed models failed."
         record = {
             "timestamp": timestamp,
             "app_id": app_id,
             "model": served_model,
             "requested_model": requested_model,
             "prompt": prompt,
-            "response": outcome["reply"],
-            "prompt_tokens": outcome["prompt_tokens"],
-            "completion_tokens": outcome["completion_tokens"],
-            "total_tokens": outcome["total_tokens"],
+            "response": None,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
             "latency_ms": total_latency_ms,
-            "estimated_cost_usd": outcome["estimated_cost_usd"],
-            "status": "success",
-            "error_message": None,
+            "estimated_cost_usd": 0.0,
+            "status": "error",
+            "error_message": error_message,
             "fallback_used": fallback_used,
             "guardrail_category": None,
             "attempts_count": attempts_count,
         }
         background_tasks.add_task(insert_log, record)
-        record_chat_span(
-            {
-                "app_id": app_id,
-                "requested_model": requested_model,
-                "served_model": served_model,
-                "status": "success",
-                "fallback_used": fallback_used,
-                "total_tokens": outcome["total_tokens"],
-                "latency_ms": total_latency_ms,
-            }
-        )
         return JSONResponse(
-            status_code=200,
+            status_code=502,
             content={
-                "reply": outcome["reply"],
+                "reply": None,
                 "app_id": app_id,
                 "model": served_model,
                 "requested_model": requested_model,
@@ -321,55 +369,21 @@ def chat_proxy(
                 "attempts_count": attempts_count,
                 "attempts": attempts,
                 "latency_ms": total_latency_ms,
-                "prompt_tokens": outcome["prompt_tokens"],
-                "completion_tokens": outcome["completion_tokens"],
-                "total_tokens": outcome["total_tokens"],
-                "estimated_cost_usd": outcome["estimated_cost_usd"],
-                "status": "success",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "status": "error",
+                "error": error_message,
                 "timestamp": timestamp,
             },
         )
-
-    error_message = outcome.get("error") or "All routed models failed."
-    record = {
-        "timestamp": timestamp,
-        "app_id": app_id,
-        "model": served_model,
-        "requested_model": requested_model,
-        "prompt": prompt,
-        "response": None,
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-        "total_tokens": 0,
-        "latency_ms": total_latency_ms,
-        "estimated_cost_usd": 0.0,
-        "status": "error",
-        "error_message": error_message,
-        "fallback_used": fallback_used,
-        "guardrail_category": None,
-        "attempts_count": attempts_count,
-    }
-    background_tasks.add_task(insert_log, record)
-    return JSONResponse(
-        status_code=502,
-        content={
-            "reply": None,
-            "model": served_model,
-            "requested_model": requested_model,
-            "served_model": served_model,
-            "fallback_used": fallback_used,
-            "attempts_count": attempts_count,
-            "attempts": attempts,
-            "latency_ms": total_latency_ms,
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "total_tokens": 0,
-            "estimated_cost_usd": 0.0,
-            "status": "error",
-            "error": error_message,
-            "timestamp": timestamp,
-        },
-    )
+    finally:
+        reconcile_budget(
+            reservation,
+            actual_tokens=actual_tokens,
+            actual_cost_usd=actual_cost_usd,
+        )
 
 
 @app.get("/stats")

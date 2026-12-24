@@ -39,6 +39,17 @@ CREATE TABLE IF NOT EXISTS app_budgets (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS usage_ledger (
+    app_id TEXT NOT NULL,
+    utc_date TEXT NOT NULL,
+    reserved_tokens INTEGER NOT NULL DEFAULT 0,
+    actual_tokens INTEGER NOT NULL DEFAULT 0,
+    reserved_cost_usd REAL NOT NULL DEFAULT 0.0,
+    actual_cost_usd REAL NOT NULL DEFAULT 0.0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (app_id, utc_date)
+);
+
 CREATE INDEX IF NOT EXISTS idx_llm_logs_timestamp ON llm_logs (timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_llm_logs_model ON llm_logs (model);
 """
@@ -159,7 +170,7 @@ def get_stats(
                 COALESCE(SUM(prompt_tokens), 0) AS total_prompt_tokens,
                 COALESCE(SUM(completion_tokens), 0) AS total_completion_tokens,
                 COALESCE(SUM(total_tokens), 0) AS total_tokens,
-                COALESCE(AVG(latency_ms), 0.0) AS avg_latency_ms,
+                COALESCE(AVG(CASE WHEN status NOT IN ('blocked', 'rate_limited') THEN latency_ms END), 0.0) AS avg_latency_ms,
                 COALESCE(SUM(estimated_cost_usd), 0.0) AS total_cost_usd,
                 COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) AS error_count,
                 COALESCE(SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked_count,
@@ -170,7 +181,7 @@ def get_stats(
         ).fetchone()
 
         latency_rows = conn.execute(
-            "SELECT latency_ms FROM llm_logs ORDER BY id ASC"
+            "SELECT latency_ms FROM llm_logs WHERE status NOT IN ('blocked', 'rate_limited') ORDER BY id ASC"
         ).fetchall()
         all_latencies = [float(r["latency_ms"]) for r in latency_rows]
 
@@ -368,24 +379,30 @@ def upsert_app_budget(
 def get_app_daily_usage(
     app_id: str, db_path: Path | None = None
 ) -> dict[str, Any]:
-    """Return today's (UTC) cumulative tokens, USD cost, and call count for app_id."""
+    """Return today's (UTC) cumulative tokens and USD cost from usage_ledger (decoupled from llm_logs)."""
     day_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with _connect(db_path) as conn:
         row = conn.execute(
             """
-            SELECT
-                COUNT(*) AS calls_today,
-                COALESCE(SUM(total_tokens), 0) AS tokens_today,
-                COALESCE(SUM(estimated_cost_usd), 0.0) AS cost_today_usd
-            FROM llm_logs
-            WHERE app_id = ? AND timestamp LIKE ?
+            SELECT reserved_tokens, actual_tokens, reserved_cost_usd, actual_cost_usd
+            FROM usage_ledger
+            WHERE app_id = ? AND utc_date = ?
             """,
-            (app_id, f"{day_prefix}%"),
+            (app_id, day_prefix),
         ).fetchone()
+
+    reserved_tokens = int(row["reserved_tokens"]) if row else 0
+    actual_tokens = int(row["actual_tokens"]) if row else 0
+    reserved_cost = float(row["reserved_cost_usd"]) if row else 0.0
+    actual_cost = float(row["actual_cost_usd"]) if row else 0.0
+
     return {
         "app_id": app_id,
         "date_utc": day_prefix,
-        "calls_today": int(row["calls_today"]),
-        "tokens_today": int(row["tokens_today"]),
-        "cost_today_usd": round(float(row["cost_today_usd"]), 8),
+        "reserved_tokens": reserved_tokens,
+        "actual_tokens": actual_tokens,
+        "tokens_today": reserved_tokens + actual_tokens,
+        "reserved_cost_usd": round(reserved_cost, 8),
+        "actual_cost_usd": round(actual_cost, 8),
+        "cost_today_usd": round(reserved_cost + actual_cost, 8),
     }

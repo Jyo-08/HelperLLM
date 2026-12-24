@@ -24,8 +24,8 @@ DEFAULT_FALLBACK_CHAINS: dict[str, list[str]] = {
     "default": ["qwen2.5:1.5b", "qwen2.5:0.5b"],
 }
 
-# HTTP statuses that warrant trying the next model in the fallback chain
-RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({400, 404, 408, 429, 500, 502, 503, 504})
+# HTTP statuses that warrant trying the next model in the fallback chain (includes 401 for bad cloud keys)
+RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({400, 401, 404, 408, 429, 500, 502, 503, 504})
 
 
 def get_fallback_chain(requested_model: str, enable_fallback: bool = True) -> list[str]:
