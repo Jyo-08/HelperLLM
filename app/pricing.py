@@ -23,6 +23,11 @@ MODEL_PRICING_USD_PER_1M: dict[str, dict[str, float]] = {
     "mistral": {"input": 0.25, "output": 0.75},
     "gemma2": {"input": 0.10, "output": 0.30},
     "phi3": {"input": 0.10, "output": 0.30},
+    # Cloud reference models (when using cloud:<model> prefix)
+    "cloud:gpt-4o-mini": {"input": 0.15, "output": 0.60},
+    "cloud:gpt-4o": {"input": 2.50, "output": 10.00},
+    "cloud:claude-3-5-sonnet": {"input": 3.00, "output": 15.00},
+    "cloud:default": {"input": 0.50, "output": 1.50},
     # Fallback for any unmapped model
     "default": {"input": 0.20, "output": 0.60},
 }
@@ -35,6 +40,9 @@ def get_model_pricing(model: str) -> dict[str, float]:
         return MODEL_PRICING_USD_PER_1M[normalized]
 
     # Match base name before tag (e.g. "qwen3.5:4b" -> "qwen3.5")
+    if normalized.startswith("cloud:"):
+        return MODEL_PRICING_USD_PER_1M["cloud:default"]
+
     base_name = normalized.split(":", 1)[0]
     if base_name in MODEL_PRICING_USD_PER_1M:
         return MODEL_PRICING_USD_PER_1M[base_name]

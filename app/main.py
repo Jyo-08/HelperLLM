@@ -17,8 +17,8 @@ from pydantic import BaseModel, Field
 from app.db import clear_logs, get_logs, get_stats, init_db, insert_log, upsert_app_budget
 from app.guardrails import get_rule_categories, scan_prompt
 from app.limiter import check_and_consume, get_budgets_overview, normalize_app_id
-from app.pricing import calculate_cost
-from app.routing import execute_with_fallback, get_all_routes, is_retryable_status
+from app.providers import generate_completion
+from app.routing import execute_with_fallback, get_all_routes
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -130,64 +130,6 @@ def update_budget_endpoint(app_id: str, body: BudgetUpdateRequest) -> dict[str, 
         daily_cost_budget_usd=body.daily_cost_budget_usd,
     )
     return {"status": "ok", "budget": updated}
-
-
-def _call_ollama_once(model: str, prompt: str) -> dict[str, Any]:
-    """Send a single generate request to Ollama and normalize the outcome."""
-    ollama_payload: dict[str, Any] = {
-        "model": model,
-        "prompt": prompt,
-        "stream": False,
-    }
-    # Disable hidden reasoning chains on Qwen3 thinking models to reduce latency.
-    if "qwen3" in model.lower():
-        ollama_payload["think"] = False
-
-    attempt_start = time.perf_counter()
-    try:
-        resp = requests.post(
-            f"{OLLAMA_BASE_URL}/api/generate",
-            json=ollama_payload,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-        latency_ms = round((time.perf_counter() - attempt_start) * 1000, 2)
-
-        if resp.status_code != 200:
-            try:
-                err_detail = resp.json().get("error") or resp.text
-            except ValueError:
-                err_detail = resp.text
-            return {
-                "ok": False,
-                "retryable": is_retryable_status(resp.status_code),
-                "error": f"Ollama HTTP {resp.status_code}: {err_detail}",
-                "latency_ms": latency_ms,
-            }
-
-        data = resp.json()
-        reply = data.get("response", "")
-        prompt_tokens = int(data.get("prompt_eval_count") or 0)
-        completion_tokens = int(data.get("eval_count") or 0)
-        total_tokens = prompt_tokens + completion_tokens
-        estimated_cost_usd = calculate_cost(model, prompt_tokens, completion_tokens)
-        return {
-            "ok": True,
-            "reply": reply,
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": total_tokens,
-            "estimated_cost_usd": estimated_cost_usd,
-            "latency_ms": latency_ms,
-            "error": None,
-        }
-    except requests.RequestException as exc:
-        latency_ms = round((time.perf_counter() - attempt_start) * 1000, 2)
-        return {
-            "ok": False,
-            "retryable": True,
-            "error": f"Ollama connection error: {exc}",
-            "latency_ms": latency_ms,
-        }
 
 
 @app.post("/chat")
@@ -303,7 +245,9 @@ def chat_proxy(
 
     routed = execute_with_fallback(
         requested_model,
-        lambda candidate: _call_ollama_once(candidate, prompt),
+        lambda candidate: generate_completion(
+            candidate, prompt, timeout=REQUEST_TIMEOUT_SECONDS
+        ),
         enable_fallback=body.enable_fallback,
     )
     served_model = routed["served_model"]

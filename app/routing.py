@@ -12,6 +12,8 @@ from typing import Any, Callable
 
 # Ordered failover chains tailored to the lightweight models installed locally
 DEFAULT_FALLBACK_CHAINS: dict[str, list[str]] = {
+    "cloud:gpt-4o-mini": ["qwen2.5:1.5b", "qwen2.5:0.5b"],
+    "cloud:gpt-4o": ["qwen2.5:1.5b", "qwen2.5:0.5b"],
     "qwen2.5:1.5b": ["qwen2.5:0.5b", "llama3.2:1b"],
     "qwen2.5:0.5b": ["qwen2.5:1.5b", "llama3.2:1b"],
     "llama3.2:1b": ["qwen2.5:1.5b", "qwen2.5:0.5b"],
@@ -75,6 +77,7 @@ def execute_with_fallback(
         attempts.append(
             {
                 "model": model,
+                "provider": result.get("provider", "ollama"),
                 "status": "success" if result.get("ok") else "error",
                 "latency_ms": result.get("latency_ms", 0.0),
                 "error": result.get("error"),
