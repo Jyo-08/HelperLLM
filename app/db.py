@@ -14,6 +14,7 @@ _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS llm_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
+    app_id TEXT NOT NULL DEFAULT 'default',
     model TEXT NOT NULL,
     requested_model TEXT,
     prompt TEXT NOT NULL,
@@ -30,16 +31,25 @@ CREATE TABLE IF NOT EXISTS llm_logs (
     attempts_count INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS app_budgets (
+    app_id TEXT PRIMARY KEY,
+    requests_per_minute INTEGER NOT NULL,
+    daily_token_budget INTEGER NOT NULL,
+    daily_cost_budget_usd REAL NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_llm_logs_timestamp ON llm_logs (timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_llm_logs_model ON llm_logs (model);
 """
 
-# Columns added in v2 — migrated idempotently for existing v1 databases
-_V2_MIGRATION_COLUMNS: list[tuple[str, str]] = [
+# Columns added across v2 and v3 — migrated idempotently for existing databases
+_MIGRATION_COLUMNS: list[tuple[str, str]] = [
     ("requested_model", "TEXT"),
     ("fallback_used", "INTEGER NOT NULL DEFAULT 0"),
     ("guardrail_category", "TEXT"),
     ("attempts_count", "INTEGER NOT NULL DEFAULT 1"),
+    ("app_id", "TEXT NOT NULL DEFAULT 'default'"),
 ]
 
 
@@ -51,7 +61,7 @@ def _connect(db_path: Path | None = None) -> sqlite3.Connection:
 
 
 def init_db(db_path: Path | None = None) -> None:
-    """Initialize SQLite schema, enable WAL mode, and apply v2 column migrations."""
+    """Initialize SQLite schema, enable WAL mode, and apply v2/v3 migrations."""
     with _connect(db_path) as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(_SCHEMA_SQL)
@@ -59,9 +69,12 @@ def init_db(db_path: Path | None = None) -> None:
             row["name"]
             for row in conn.execute("PRAGMA table_info(llm_logs)").fetchall()
         }
-        for col_name, col_def in _V2_MIGRATION_COLUMNS:
+        for col_name, col_def in _MIGRATION_COLUMNS:
             if col_name not in existing_cols:
                 conn.execute(f"ALTER TABLE llm_logs ADD COLUMN {col_name} {col_def}")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_llm_logs_app_id ON llm_logs (app_id, timestamp DESC)"
+        )
         conn.execute(
             "UPDATE llm_logs SET requested_model = model WHERE requested_model IS NULL"
         )
@@ -76,6 +89,7 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
         record.get("total_tokens", prompt_tokens + completion_tokens)
     )
 
+    app_id = str(record.get("app_id") or "default")
     model = str(record.get("model", ""))
     requested_model = str(record.get("requested_model") or model)
     fallback_used = 1 if record.get("fallback_used") else 0
@@ -87,6 +101,7 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
             """
             INSERT INTO llm_logs (
                 timestamp,
+                app_id,
                 model,
                 requested_model,
                 prompt,
@@ -101,10 +116,11 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
                 fallback_used,
                 guardrail_category,
                 attempts_count
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 timestamp,
+                app_id,
                 model,
                 requested_model,
                 str(record.get("prompt", "")),
@@ -147,6 +163,7 @@ def get_stats(
                 COALESCE(SUM(estimated_cost_usd), 0.0) AS total_cost_usd,
                 COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) AS error_count,
                 COALESCE(SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked_count,
+                COALESCE(SUM(CASE WHEN status = 'rate_limited' THEN 1 ELSE 0 END), 0) AS rate_limited_count,
                 COALESCE(SUM(CASE WHEN fallback_used = 1 AND status = 'success' THEN 1 ELSE 0 END), 0) AS fallback_count
             FROM llm_logs
             """
@@ -177,6 +194,7 @@ def get_stats(
             SELECT
                 id,
                 timestamp,
+                app_id,
                 model,
                 requested_model,
                 latency_ms,
@@ -196,9 +214,11 @@ def get_stats(
     total_calls = int(summary["total_calls"])
     error_count = int(summary["error_count"])
     blocked_count = int(summary["blocked_count"])
+    rate_limited_count = int(summary["rate_limited_count"])
     fallback_count = int(summary["fallback_count"])
     error_rate = round((error_count / total_calls) * 100, 2) if total_calls else 0.0
     blocked_rate = round((blocked_count / total_calls) * 100, 2) if total_calls else 0.0
+    rate_limited_rate = round((rate_limited_count / total_calls) * 100, 2) if total_calls else 0.0
 
     by_model = [
         {
@@ -227,6 +247,8 @@ def get_stats(
         "error_rate": error_rate,
         "blocked_count": blocked_count,
         "blocked_rate": blocked_rate,
+        "rate_limited_count": rate_limited_count,
+        "rate_limited_rate": rate_limited_rate,
         "fallback_count": fallback_count,
         "by_model": by_model,
         "recent_latencies": recent_latencies,
@@ -244,6 +266,7 @@ def get_logs(
             SELECT
                 id,
                 timestamp,
+                app_id,
                 model,
                 requested_model,
                 prompt,
@@ -273,3 +296,96 @@ def clear_logs(db_path: Path | None = None) -> int:
         cursor = conn.execute("DELETE FROM llm_logs")
         conn.execute("DELETE FROM sqlite_sequence WHERE name = 'llm_logs'")
         return int(cursor.rowcount or 0)
+
+
+def get_app_budget(
+    app_id: str, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    """Return custom budget settings for app_id, or None if using defaults."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT app_id, requests_per_minute, daily_token_budget, daily_cost_budget_usd, updated_at
+            FROM app_budgets
+            WHERE app_id = ?
+            """,
+            (app_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_app_budgets(db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Return all configured per-app budgets sorted by app_id."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT app_id, requests_per_minute, daily_token_budget, daily_cost_budget_usd, updated_at
+            FROM app_budgets
+            ORDER BY app_id ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def upsert_app_budget(
+    app_id: str,
+    requests_per_minute: int,
+    daily_token_budget: int,
+    daily_cost_budget_usd: float,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Create or update rate/budget limits for an app_id."""
+    updated_at = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO app_budgets (
+                app_id, requests_per_minute, daily_token_budget, daily_cost_budget_usd, updated_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(app_id) DO UPDATE SET
+                requests_per_minute = excluded.requests_per_minute,
+                daily_token_budget = excluded.daily_token_budget,
+                daily_cost_budget_usd = excluded.daily_cost_budget_usd,
+                updated_at = excluded.updated_at
+            """,
+            (
+                app_id,
+                int(requests_per_minute),
+                int(daily_token_budget),
+                float(daily_cost_budget_usd),
+                updated_at,
+            ),
+        )
+    return {
+        "app_id": app_id,
+        "requests_per_minute": int(requests_per_minute),
+        "daily_token_budget": int(daily_token_budget),
+        "daily_cost_budget_usd": float(daily_cost_budget_usd),
+        "updated_at": updated_at,
+    }
+
+
+def get_app_daily_usage(
+    app_id: str, db_path: Path | None = None
+) -> dict[str, Any]:
+    """Return today's (UTC) cumulative tokens, USD cost, and call count for app_id."""
+    day_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS calls_today,
+                COALESCE(SUM(total_tokens), 0) AS tokens_today,
+                COALESCE(SUM(estimated_cost_usd), 0.0) AS cost_today_usd
+            FROM llm_logs
+            WHERE app_id = ? AND timestamp LIKE ?
+            """,
+            (app_id, f"{day_prefix}%"),
+        ).fetchone()
+    return {
+        "app_id": app_id,
+        "date_utc": day_prefix,
+        "calls_today": int(row["calls_today"]),
+        "tokens_today": int(row["tokens_today"]),
+        "cost_today_usd": round(float(row["cost_today_usd"]), 8),
+    }

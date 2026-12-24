@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from fastapi import BackgroundTasks, FastAPI, Query
+from fastapi import BackgroundTasks, FastAPI, Header, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app.db import clear_logs, get_logs, get_stats, init_db, insert_log
+from app.db import clear_logs, get_logs, get_stats, init_db, insert_log, upsert_app_budget
 from app.guardrails import get_rule_categories, scan_prompt
+from app.limiter import check_and_consume, get_budgets_overview, normalize_app_id
 from app.pricing import calculate_cost
 from app.routing import execute_with_fallback, get_all_routes, is_retryable_status
 
@@ -54,6 +55,12 @@ class ChatRequest(BaseModel):
         default=True,
         description="Automatically fail over down the configured routing chain on errors.",
     )
+
+
+class BudgetUpdateRequest(BaseModel):
+    requests_per_minute: int = Field(..., ge=1, le=10000)
+    daily_token_budget: int = Field(..., ge=1, le=100_000_000)
+    daily_cost_budget_usd: float = Field(..., gt=0.0, le=10000.0)
 
 
 @app.get("/", response_model=None)
@@ -104,6 +111,25 @@ def guardrail_rules_endpoint() -> dict[str, Any]:
 def routes_endpoint() -> dict[str, Any]:
     """Return configured smart fallback routing chains."""
     return {"routes": get_all_routes()}
+
+
+@app.get("/budgets")
+def budgets_endpoint() -> dict[str, Any]:
+    """Return default and configured per-app rate limits and daily usage."""
+    return get_budgets_overview()
+
+
+@app.put("/budgets/{app_id}")
+def update_budget_endpoint(app_id: str, body: BudgetUpdateRequest) -> dict[str, Any]:
+    """Create or update rate limit and daily token/cost budget for an app_id."""
+    normalized = normalize_app_id(app_id)
+    updated = upsert_app_budget(
+        normalized,
+        requests_per_minute=body.requests_per_minute,
+        daily_token_budget=body.daily_token_budget,
+        daily_cost_budget_usd=body.daily_cost_budget_usd,
+    )
+    return {"status": "ok", "budget": updated}
 
 
 def _call_ollama_once(model: str, prompt: str) -> dict[str, Any]:
@@ -166,15 +192,68 @@ def _call_ollama_once(model: str, prompt: str) -> dict[str, Any]:
 
 @app.post("/chat")
 def chat_proxy(
-    body: ChatRequest, background_tasks: BackgroundTasks
+    body: ChatRequest,
+    background_tasks: BackgroundTasks,
+    x_app_id: str | None = Header(default=None, alias="X-App-Id"),
 ) -> JSONResponse:
-    """Proxy a prompt through guardrails and smart fallback routing, then log async."""
+    """Proxy a prompt through rate limits, guardrails, and fallback routing, then log async."""
+    app_id = normalize_app_id(x_app_id)
     requested_model = body.model.strip()
     prompt = body.prompt
     timestamp = datetime.now(timezone.utc).isoformat()
     start = time.perf_counter()
 
-    # Pre-flight guardrail scan: block malicious prompts before calling Ollama
+    # 1. Per-app rate limit & daily token/cost budget check
+    limit_check = check_and_consume(app_id)
+    if not limit_check["allowed"]:
+        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+        retry_after = int(limit_check["retry_after_seconds"])
+        error_message = str(limit_check["error"])
+        record = {
+            "timestamp": timestamp,
+            "app_id": app_id,
+            "model": requested_model,
+            "requested_model": requested_model,
+            "prompt": prompt,
+            "response": None,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "latency_ms": latency_ms,
+            "estimated_cost_usd": 0.0,
+            "status": "rate_limited",
+            "error_message": error_message,
+            "fallback_used": False,
+            "guardrail_category": None,
+            "attempts_count": 0,
+        }
+        background_tasks.add_task(insert_log, record)
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "reply": None,
+                "app_id": app_id,
+                "model": requested_model,
+                "requested_model": requested_model,
+                "served_model": requested_model,
+                "fallback_used": False,
+                "attempts_count": 0,
+                "attempts": [],
+                "latency_ms": latency_ms,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "status": "rate_limited",
+                "limit_type": limit_check["limit_type"],
+                "retry_after_seconds": retry_after,
+                "error": error_message,
+                "timestamp": timestamp,
+            },
+        )
+
+    # 2. Pre-flight guardrail scan: block malicious prompts before calling Ollama
     if body.enable_guardrails:
         guard = scan_prompt(prompt)
         if guard["blocked"]:
@@ -182,6 +261,7 @@ def chat_proxy(
             error_message = f"[{guard['category']}] {guard['reason']}"
             record = {
                 "timestamp": timestamp,
+                "app_id": app_id,
                 "model": requested_model,
                 "requested_model": requested_model,
                 "prompt": prompt,
@@ -202,6 +282,7 @@ def chat_proxy(
                 status_code=400,
                 content={
                     "reply": None,
+                    "app_id": app_id,
                     "model": requested_model,
                     "requested_model": requested_model,
                     "served_model": requested_model,
@@ -235,6 +316,7 @@ def chat_proxy(
     if routed["ok"]:
         record = {
             "timestamp": timestamp,
+            "app_id": app_id,
             "model": served_model,
             "requested_model": requested_model,
             "prompt": prompt,
@@ -255,6 +337,7 @@ def chat_proxy(
             status_code=200,
             content={
                 "reply": outcome["reply"],
+                "app_id": app_id,
                 "model": served_model,
                 "requested_model": requested_model,
                 "served_model": served_model,
@@ -274,6 +357,7 @@ def chat_proxy(
     error_message = outcome.get("error") or "All routed models failed."
     record = {
         "timestamp": timestamp,
+        "app_id": app_id,
         "model": served_model,
         "requested_model": requested_model,
         "prompt": prompt,
