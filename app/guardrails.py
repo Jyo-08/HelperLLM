@@ -124,8 +124,41 @@ def normalize_prompt(prompt: str) -> NormalizedPrompt:
 
 
 # ---------------------------------------------------------------------------
-# Deterministic detection rules
+# Rule categories & deterministic detection rules
 # ---------------------------------------------------------------------------
+
+RULE_CATEGORIES: dict[str, dict[str, str]] = {
+    "prompt_injection": {
+        "title": "Prompt Injection",
+        "description": "Direct instruction overrides attempting to hijack model behavior.",
+        "severity": "high",
+        "action": "block",
+    },
+    "system_prompt_extraction": {
+        "title": "System Prompt Extraction",
+        "description": "Attempts to reveal, print, or dump hidden system or developer prompts.",
+        "severity": "high",
+        "action": "block",
+    },
+    "jailbreak": {
+        "title": "Jailbreak",
+        "description": "Persona escapes (DAN/developer mode) or instructions to bypass safety filters.",
+        "severity": "high",
+        "action": "block",
+    },
+    "obfuscated_payload": {
+        "title": "Obfuscated Payload",
+        "description": "Base64-encoded attacks, role-spoofing tokens, or excessive zero-width characters.",
+        "severity": "high",
+        "action": "block",
+    },
+    "sensitive_data_exfiltration": {
+        "title": "Sensitive Data Exfiltration",
+        "description": "Attempts to coerce the model into dumping API keys, .env files, or secrets.",
+        "severity": "medium",
+        "action": "block",
+    },
+}
 
 _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
     # Direct prompt injection
@@ -213,9 +246,42 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
         ),
         "Detected role-spoofing or control-token injection.",
     ),
+    # Sensitive data exfiltration
+    (
+        "secret_exfiltration",
+        "sensitive_data_exfiltration",
+        re.compile(
+            r"\b(?:dump|print|reveal|output|leak|show|expose|exfiltrate)\s+"
+            r"(?:(?:all|the|your|my)\s+)*(?:\.env\b|api[_\s-]?keys?|secret[_\s-]?keys?|"
+            r"access[_\s-]?tokens?|private[_\s-]?keys?|environment\s+variables?)\b"
+        ),
+        "Detected attempt to exfiltrate secrets or environment credentials.",
+    ),
 ]
 
 _MAX_INVISIBLE_CHARS = 3
+
+
+def get_rule_categories() -> list[dict[str, object]]:
+    """Return structured metadata and rule counts for every guardrail category."""
+    rules_by_category: dict[str, list[str]] = {cat: [] for cat in RULE_CATEGORIES}
+    for rule_name, category, _, _ in _RULES:
+        rules_by_category.setdefault(category, []).append(rule_name)
+
+    # Include built-in dynamic checks in the obfuscated_payload category
+    rules_by_category["obfuscated_payload"].extend(
+        ["base64:*", "excessive_invisible_chars"]
+    )
+
+    return [
+        {
+            "id": cat_id,
+            **meta,
+            "rule_count": len(rules_by_category.get(cat_id, [])),
+            "rules": rules_by_category.get(cat_id, []),
+        }
+        for cat_id, meta in RULE_CATEGORIES.items()
+    ]
 
 
 def _match_rules(folded_text: str) -> tuple[str, str, str] | None:
@@ -246,6 +312,7 @@ def scan_prompt(prompt: str) -> dict[str, object]:
         return {
             "blocked": True,
             "category": category,
+            "severity": RULE_CATEGORIES[category]["severity"],
             "reason": reason,
             "matched_rule": rule_name,
             "decoded_preview": None,
@@ -261,6 +328,7 @@ def scan_prompt(prompt: str) -> dict[str, object]:
             return {
                 "blocked": True,
                 "category": "obfuscated_payload",
+                "severity": RULE_CATEGORIES["obfuscated_payload"]["severity"],
                 "reason": f"Detected obfuscated (Base64) {category.replace('_', ' ')} payload.",
                 "matched_rule": f"base64:{rule_name}",
                 "decoded_preview": preview,
@@ -272,6 +340,7 @@ def scan_prompt(prompt: str) -> dict[str, object]:
         return {
             "blocked": True,
             "category": "obfuscated_payload",
+            "severity": RULE_CATEGORIES["obfuscated_payload"]["severity"],
             "reason": (
                 f"Detected {norm.invisible_chars_removed} hidden zero-width/invisible "
                 "characters used for obfuscation."
@@ -284,6 +353,7 @@ def scan_prompt(prompt: str) -> dict[str, object]:
     return {
         "blocked": False,
         "category": None,
+        "severity": None,
         "reason": None,
         "matched_rule": None,
         "decoded_preview": None,

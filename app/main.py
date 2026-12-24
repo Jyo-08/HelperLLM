@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app.db import clear_logs, get_logs, get_stats, init_db, insert_log
-from app.guardrails import scan_prompt
+from app.guardrails import get_rule_categories, scan_prompt
 from app.pricing import calculate_cost
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
@@ -79,6 +79,16 @@ def list_models() -> dict[str, Any]:
         return {"models": models, "ollama_online": True}
     except requests.RequestException as exc:
         return {"models": [], "ollama_online": False, "error": str(exc)}
+
+
+@app.get("/guardrails/rules")
+def guardrail_rules_endpoint() -> dict[str, Any]:
+    """Return active guardrail rule categories, severities, and rule names."""
+    categories = get_rule_categories()
+    return {
+        "category_count": len(categories),
+        "categories": categories,
+    }
 
 
 @app.post("/chat")
