@@ -184,11 +184,11 @@ def chat_proxy(
             {
                 "app_id": app_id,
                 "requested_model": requested_model,
-                "served_model": served_model,
-                "status": "success",
-                "fallback_used": fallback_used,
-                "total_tokens": outcome["total_tokens"],
-                "latency_ms": total_latency_ms,
+                "served_model": requested_model,
+                "status": "rate_limited",
+                "fallback_used": False,
+                "total_tokens": 0,
+                "latency_ms": latency_ms,
             }
         )
         return JSONResponse(

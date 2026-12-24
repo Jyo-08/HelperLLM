@@ -246,7 +246,7 @@
 
     .field { margin-bottom: 14px; }
 
-    select, textarea {
+    select, input[type="text"], textarea {
       width: 100%;
       font-family: inherit;
       font-size: 13.5px;
@@ -259,15 +259,26 @@
       transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
     }
 
-    select:hover {
+    select:hover, input[type="text"]:hover {
       background: var(--vellum-solid);
       border-color: var(--hairline-strong);
     }
 
-    select:focus, textarea:focus {
+    select:focus, input[type="text"]:focus, textarea:focus {
       background: #ffffff;
       border-color: var(--accent);
       box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: 1.7fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 540px) {
+      .field-row { grid-template-columns: 1fr; }
     }
 
     select {
@@ -406,6 +417,7 @@
     }
     .metrics-strip .state.success { color: var(--ok); }
     .metrics-strip .state.blocked { color: var(--warn); }
+    .metrics-strip .state.rate_limited { color: var(--accent); }
     .metrics-strip .state.error { color: var(--err); }
 
     .reply-area {
@@ -431,6 +443,15 @@
       font-family: var(--mono);
       font-size: 12px;
       background: var(--warn-bg);
+      padding: 12px 14px;
+      border-radius: 8px;
+    }
+
+    .reply-area.rate_limited {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--accent-soft);
       padding: 12px 14px;
       border-radius: 8px;
     }
@@ -595,6 +616,8 @@
     .status-text.success::before { background: var(--ok); }
     .status-text.blocked { color: var(--warn); }
     .status-text.blocked::before { background: var(--warn); }
+    .status-text.rate_limited { color: var(--accent); }
+    .status-text.rate_limited::before { background: var(--accent); }
     .status-text.error { color: var(--err); }
     .status-text.error::before { background: var(--err); }
 
@@ -605,6 +628,51 @@
       font-family: var(--serif);
       font-style: italic;
       font-size: 14px;
+    }
+
+    details.surface summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    details.surface summary::-webkit-details-marker { display: none; }
+
+    details.surface[open] summary {
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .summary-title {
+      font-family: var(--serif);
+      font-size: 16.5px;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+
+    .summary-links {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .prom-link {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-soft);
+      text-decoration: underline;
+      text-decoration-color: var(--hairline-strong);
+      text-underline-offset: 3px;
+    }
+
+    .prom-link:hover {
+      color: var(--accent);
+      text-decoration-color: var(--accent);
     }
   </style>
 </head>
@@ -634,11 +702,17 @@
         </div>
 
         <form id="chatForm">
-          <div class="field">
-            <label for="modelSelect">Model</label>
-            <select id="modelSelect" required>
-              <option value="qwen2.5:1.5b">Loading models…</option>
-            </select>
+          <div class="field-row">
+            <div>
+              <label for="modelSelect">Model</label>
+              <select id="modelSelect" required>
+                <option value="qwen2.5:1.5b">Loading models…</option>
+              </select>
+            </div>
+            <div>
+              <label for="appIdInput">App ID</label>
+              <input id="appIdInput" type="text" value="default" placeholder="default" autocomplete="off" />
+            </div>
           </div>
 
           <div class="field">
@@ -753,6 +827,31 @@
           </table>
         </div>
       </div>
+
+      <details class="surface" id="budgetsDrawer">
+        <summary>
+          <span class="summary-title">Budgets &amp; Metrics</span>
+          <span class="summary-links">
+            <a class="prom-link" href="/metrics" target="_blank" rel="noopener" onclick="event.stopPropagation()">/metrics (Prometheus)</a>
+            <span class="meta-note" id="budgetsSummaryNote">toggle</span>
+          </span>
+        </summary>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>App ID</th>
+                <th class="num">RPM Limit</th>
+                <th class="num">Tokens Today</th>
+                <th class="num">Cost Today</th>
+              </tr>
+            </thead>
+            <tbody id="budgetsTableBody">
+              <tr><td class="empty-row" colspan="4">Loading budgets…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
     </section>
   </main>
 
@@ -764,6 +863,7 @@
       resetBtn: document.getElementById('resetBtn'),
       chatForm: document.getElementById('chatForm'),
       modelSelect: document.getElementById('modelSelect'),
+      appIdInput: document.getElementById('appIdInput'),
       promptInput: document.getElementById('promptInput'),
       guardrailsToggle: document.getElementById('guardrailsToggle'),
       fallbackToggle: document.getElementById('fallbackToggle'),
@@ -780,6 +880,8 @@
       kpiCost: document.getElementById('kpiCost'),
       logsCount: document.getElementById('logsCount'),
       logsTableBody: document.getElementById('logsTableBody'),
+      budgetsTableBody: document.getElementById('budgetsTableBody'),
+      budgetsSummaryNote: document.getElementById('budgetsSummaryNote'),
     };
 
     let latencyChart = null;
@@ -840,16 +942,17 @@
             pointBackgroundColor: [],
             pointBorderColor: '#fffdf9',
             pointBorderWidth: 1.5,
-            segment: {
-              borderColor(ctx) {
-                const rows = ctx.chart.$rows || [];
-                const target = rows[ctx.p1DataIndex];
-                if (!target) return '#2e664b';
-                if (target.status === 'blocked') return '#8a6020';
-                if (target.status !== 'success') return '#a33b3b';
-                return '#2e664b';
+              segment: {
+                borderColor(ctx) {
+                  const rows = ctx.chart.$rows || [];
+                  const target = rows[ctx.p1DataIndex];
+                  if (!target) return '#2e664b';
+                  if (target.status === 'blocked') return '#8a6020';
+                  if (target.status === 'rate_limited') return '#b85a3a';
+                  if (target.status !== 'success') return '#a33b3b';
+                  return '#2e664b';
+                },
               },
-            },
           }],
         },
         options: {
@@ -949,7 +1052,8 @@
       if (n === 'qwen2.5:1.5b') return `${name} — default, fast`;
       if (n === 'qwen2.5:0.5b') return `${name} — ultra-fast`;
       if (n === 'llama3.2:1b') return `${name} — Meta, fast`;
-      if (n.includes('embed')) return `${name} — embedding (error test)`;
+      if (n.startsWith('cloud:')) return `${name} — cloud → local failover`;
+      if (n.includes('embed')) return `${name} — embedding (error / fallback test)`;
       if (n.includes('qwen3.5:4b')) return `${name} — heavy (4 GB)`;
       return name;
     }
@@ -976,7 +1080,8 @@
         }
 
         const preferredOrder = ['qwen2.5:1.5b', 'qwen2.5:0.5b', 'llama3.2:1b'];
-        const sorted = [...models].sort((a, b) => {
+        const withCloud = models.includes('cloud:gpt-4o-mini') ? models : [...models, 'cloud:gpt-4o-mini'];
+        const sorted = [...withCloud].sort((a, b) => {
           const ia = preferredOrder.indexOf(a);
           const ib = preferredOrder.indexOf(b);
           if (ia !== -1 && ib !== -1) return ia - ib;
@@ -1008,7 +1113,9 @@
     function updateStatsUI(stats) {
       els.kpiCalls.textContent = stats.total_calls.toLocaleString();
       const blockedCount = stats.blocked_count || 0;
-      els.kpiErrors.textContent = `${stats.error_rate.toFixed(1)}% errors · ${blockedCount} blocked`;
+      const rlCount = stats.rate_limited_count || 0;
+      const rlSuffix = rlCount > 0 ? ` · ${rlCount} throttled` : '';
+      els.kpiErrors.textContent = `${stats.error_rate.toFixed(1)}% errors · ${blockedCount} blocked${rlSuffix}`;
       els.kpiErrors.className = 'ledger-sub' + (stats.error_count > 0 ? ' err' : '');
 
       els.kpiTokens.textContent = stats.total_tokens.toLocaleString();
@@ -1024,7 +1131,7 @@
       latencyChart.data.labels = recent.map((r) => formatTime(r.timestamp));
       latencyChart.data.datasets[0].data = recent.map((r) => r.latency_ms);
       latencyChart.data.datasets[0].pointBackgroundColor = recent.map((r) =>
-        r.status === 'success' ? '#2e664b' : r.status === 'blocked' ? '#8a6020' : '#a33b3b'
+        r.status === 'success' ? '#2e664b' : r.status === 'blocked' ? '#8a6020' : r.status === 'rate_limited' ? '#b85a3a' : '#a33b3b'
       );
       latencyChart.update();
 
@@ -1045,7 +1152,7 @@
 
       els.logsTableBody.innerHTML = logs
         .map((row) => {
-          const statusClass = row.status === 'success' ? 'success' : row.status === 'blocked' ? 'blocked' : 'error';
+          const statusClass = row.status === 'success' ? 'success' : row.status === 'blocked' ? 'blocked' : row.status === 'rate_limited' ? 'rate_limited' : 'error';
           const promptTitle = escapeHtml(row.prompt);
           const promptPreview = escapeHtml(
             row.prompt.length > 56 ? row.prompt.slice(0, 56) + '…' : row.prompt
@@ -1068,22 +1175,49 @@
         .join('');
     }
 
+    function updateBudgetsUI(data) {
+      const apps = data.apps || [];
+      els.budgetsSummaryNote.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'}`;
+      if (!apps.length) {
+        els.budgetsTableBody.innerHTML = '<tr><td class="empty-row" colspan="4">Using default limits.</td></tr>';
+        return;
+      }
+      els.budgetsTableBody.innerHTML = apps
+        .map((b) => {
+          const u = b.usage || { tokens_today: 0, cost_today_usd: 0 };
+          return `
+            <tr>
+              <td class="mono">${escapeHtml(b.app_id)}</td>
+              <td class="num">${Number(b.requests_per_minute)}/min</td>
+              <td class="num">${Number(u.tokens_today).toLocaleString()} / ${Number(b.daily_token_budget).toLocaleString()}</td>
+              <td class="num">${escapeHtml(formatUsd(u.cost_today_usd))} / ${escapeHtml(formatUsd(b.daily_cost_budget_usd))}</td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
     async function refreshDashboard() {
-      const [statsRes, logsRes] = await Promise.all([
+      const [statsRes, logsRes, budgetsRes] = await Promise.all([
         fetch('/stats'),
         fetch('/logs?limit=25'),
+        fetch('/budgets'),
       ]);
       if (statsRes.ok) updateStatsUI(await statsRes.json());
       if (logsRes.ok) {
         const data = await logsRes.json();
         updateLogsUI(data.logs || []);
       }
+      if (budgetsRes.ok) {
+        updateBudgetsUI(await budgetsRes.json());
+      }
     }
 
     function renderChatResult(data) {
       const isOk = data.status === 'success';
       const isBlocked = data.status === 'blocked';
-      const stateClass = isOk ? 'success' : isBlocked ? 'blocked' : 'error';
+      const isLimited = data.status === 'rate_limited';
+      const stateClass = isOk ? 'success' : isBlocked ? 'blocked' : isLimited ? 'rate_limited' : 'error';
       els.responseTimestamp.textContent = formatTime(data.timestamp);
       const modelLabel = data.fallback_used && data.requested_model && data.requested_model !== data.served_model
         ? `${escapeHtml(data.requested_model)} → ${escapeHtml(data.served_model)} (fallback)`
@@ -1101,6 +1235,9 @@
       } else if (isBlocked) {
         els.responseBody.className = 'reply-area blocked';
         els.responseBody.textContent = 'Blocked by pre-flight guardrails — ' + (data.error || 'unsafe prompt detected.');
+      } else if (isLimited) {
+        els.responseBody.className = 'reply-area rate_limited';
+        els.responseBody.textContent = 'Rate limit / budget exceeded — ' + (data.error || 'retry shortly.');
       } else {
         els.responseBody.className = 'reply-area error';
         els.responseBody.textContent = data.error || 'Unknown error from proxy.';
@@ -1111,6 +1248,7 @@
       event.preventDefault();
       const prompt = els.promptInput.value.trim();
       const model = els.modelSelect.value || 'qwen2.5:1.5b';
+      const appId = (els.appIdInput.value || '').trim() || 'default';
       if (!prompt) return;
 
       els.sendBtn.disabled = true;
@@ -1118,7 +1256,10 @@
       try {
         const res = await fetch('/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-App-Id': appId,
+          },
           body: JSON.stringify({
             prompt,
             model,
