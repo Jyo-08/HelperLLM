@@ -30,6 +30,9 @@ def test_missing_or_invalid_key_returns_401(isolated_env: dict) -> None:
         == 401
     )
     assert client.get("/keys").status_code == 401
+    assert client.get("/logs").status_code == 401
+    assert client.get("/stats").status_code == 401
+    assert client.get("/budgets").status_code == 401
 
 
 def test_app_key_forbidden_on_admin_routes_403(isolated_env: dict) -> None:
@@ -156,3 +159,48 @@ def test_prompt_secret_redaction_and_store_prompt_opt_out(isolated_env: dict) ->
     assert logs[0]["prompt"] == "[REDACTED]" and logs[0]["response"] == "[REDACTED]"
     assert "sk-abc1234567890xyz" not in logs[1]["prompt"]
     assert "supersecret99" not in logs[1]["prompt"]
+
+
+def test_logs_stats_budgets_are_tenant_isolated(isolated_env: dict) -> None:
+    client = isolated_env["client"]
+    db_path = isolated_env["db_path"]
+    admin_hdr = {"Authorization": f"Bearer {isolated_env['admin_key']}"}
+    app_a_hdr = {"Authorization": f"Bearer {isolated_env['app_key']}"}
+
+    # Issue a second app key for app-b
+    from app.auth import issue_api_key
+    key_b, _ = issue_api_key("app-b", role="app", db_path=db_path)
+    app_b_hdr = {"Authorization": f"Bearer {key_b}"}
+
+    mocked_ok = {
+        "ok": True,
+        "provider": "ollama",
+        "reply": "secret reply",
+        "prompt_tokens": 5,
+        "completion_tokens": 5,
+        "total_tokens": 10,
+        "estimated_cost_usd": 0.000001,
+        "latency_ms": 50.0,
+        "error": None,
+    }
+    with patch("app.main.generate_completion", return_value=mocked_ok):
+        assert client.post("/chat", headers=app_a_hdr, json={"model": "qwen2.5:1.5b", "prompt": "Alpha prompt"}).status_code == 200
+        assert client.post("/chat", headers=app_b_hdr, json={"model": "qwen2.5:1.5b", "prompt": "Beta secret prompt"}).status_code == 200
+
+    # app-a must ONLY see its own rows (even if it passes ?app_id=app-b)
+    logs_a = client.get("/logs?app_id=app-b", headers=app_a_hdr)
+    assert logs_a.status_code == 200
+    assert len(logs_a.json()["logs"]) == 1
+    assert logs_a.json()["logs"][0]["app_id"] == "demo-app"
+    assert logs_a.json()["logs"][0]["prompt"] == "Alpha prompt"
+
+    # app-a stats & budgets only reflect demo-app
+    assert client.get("/stats", headers=app_a_hdr).json()["total_calls"] == 1
+    budgets_a = client.get("/budgets", headers=app_a_hdr).json()["apps"]
+    assert [b["app_id"] for b in budgets_a] == ["demo-app"]
+
+    # Admin sees both apps
+    logs_admin = client.get("/logs", headers=admin_hdr)
+    assert logs_admin.status_code == 200
+    assert len(logs_admin.json()["logs"]) == 2
+    assert client.get("/stats", headers=admin_hdr).json()["total_calls"] == 2

@@ -205,12 +205,22 @@ def _compute_p95(values: list[float]) -> float:
 
 
 def get_stats(
-    recent_limit: int = 30, db_path: Path | None = None
+    recent_limit: int = 30,
+    app_id: str | None = None,
+    db_path: Path | None = None,
 ) -> dict[str, Any]:
     """Aggregate KPI metrics, per-model breakdown, and recent latency series."""
+    where_clause = "WHERE app_id = ?" if app_id else ""
+    params: tuple[Any, ...] = (app_id,) if app_id else ()
+    latency_where = (
+        "WHERE app_id = ? AND status NOT IN ('blocked', 'rate_limited')"
+        if app_id
+        else "WHERE status NOT IN ('blocked', 'rate_limited')"
+    )
+
     with _connect(db_path) as conn:
         summary = conn.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) AS total_calls,
                 COALESCE(SUM(prompt_tokens), 0) AS total_prompt_tokens,
@@ -223,16 +233,19 @@ def get_stats(
                 COALESCE(SUM(CASE WHEN status = 'rate_limited' THEN 1 ELSE 0 END), 0) AS rate_limited_count,
                 COALESCE(SUM(CASE WHEN fallback_used = 1 AND status = 'success' THEN 1 ELSE 0 END), 0) AS fallback_count
             FROM llm_logs
-            """
+            {where_clause}
+            """,
+            params,
         ).fetchone()
 
         latency_rows = conn.execute(
-            "SELECT latency_ms FROM llm_logs WHERE status NOT IN ('blocked', 'rate_limited') ORDER BY id ASC"
+            f"SELECT latency_ms FROM llm_logs {latency_where} ORDER BY id ASC",
+            params,
         ).fetchall()
         all_latencies = [float(r["latency_ms"]) for r in latency_rows]
 
         by_model_rows = conn.execute(
-            """
+            f"""
             SELECT
                 model,
                 COUNT(*) AS calls,
@@ -241,13 +254,15 @@ def get_stats(
                 COALESCE(SUM(estimated_cost_usd), 0.0) AS total_cost_usd,
                 COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) AS error_count
             FROM llm_logs
+            {where_clause}
             GROUP BY model
             ORDER BY calls DESC, model ASC
-            """
+            """,
+            params,
         ).fetchall()
 
         recent_rows = conn.execute(
-            """
+            f"""
             SELECT
                 id,
                 timestamp,
@@ -262,10 +277,11 @@ def get_stats(
                 guardrail_category,
                 attempts_count
             FROM llm_logs
+            {where_clause}
             ORDER BY id DESC
             LIMIT ?
             """,
-            (max(1, int(recent_limit)),),
+            (*params, max(1, int(recent_limit))),
         ).fetchall()
 
     total_calls = int(summary["total_calls"])
@@ -313,13 +329,17 @@ def get_stats(
 
 
 def get_logs(
-    limit: int = 25, db_path: Path | None = None
+    limit: int = 25,
+    app_id: str | None = None,
+    db_path: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Return recent raw call records sorted newest-first."""
+    """Return recent raw call records sorted newest-first, optionally scoped to app_id."""
     safe_limit = max(1, min(int(limit), 500))
+    where_clause = "WHERE app_id = ?" if app_id else ""
+    params: tuple[Any, ...] = (app_id, safe_limit) if app_id else (safe_limit,)
     with _connect(db_path) as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT
                 id,
                 timestamp,
@@ -339,10 +359,11 @@ def get_logs(
                 guardrail_category,
                 attempts_count
             FROM llm_logs
+            {where_clause}
             ORDER BY id DESC
             LIMIT ?
             """,
-            (safe_limit,),
+            params,
         ).fetchall()
     return [dict(row) for row in rows]
 

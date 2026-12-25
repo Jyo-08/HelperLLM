@@ -1198,11 +1198,29 @@
     }
 
     async function refreshDashboard() {
+      const apiKey = (els.apiKeyInput.value || '').trim();
+      if (!apiKey) {
+        els.logsCount.textContent = 'auth required';
+        els.logsTableBody.innerHTML =
+          '<tr><td class="empty-row" colspan="7">Enter your API key on the left to view call history and metrics.</td></tr>';
+        els.budgetsSummaryNote.textContent = 'auth required';
+        els.budgetsTableBody.innerHTML =
+          '<tr><td class="empty-row" colspan="4">Enter your API key to view budgets.</td></tr>';
+        return;
+      }
+
+      const headers = { 'Authorization': `Bearer ${apiKey}` };
       const [statsRes, logsRes, budgetsRes] = await Promise.all([
-        fetch('/stats'),
-        fetch('/logs?limit=25'),
-        fetch('/budgets'),
+        fetch('/stats', { headers }),
+        fetch('/logs?limit=25', { headers }),
+        fetch('/budgets', { headers }),
       ]);
+      if (statsRes.status === 401 || logsRes.status === 401) {
+        els.logsCount.textContent = 'unauthorized';
+        els.logsTableBody.innerHTML =
+          '<tr><td class="empty-row" colspan="7">Invalid or revoked API key.</td></tr>';
+        return;
+      }
       if (statsRes.ok) updateStatsUI(await statsRes.json());
       if (logsRes.ok) {
         const data = await logsRes.json();
@@ -1354,6 +1372,9 @@
     els.apiKeyInput.value = sessionStorage.getItem('helperllm_api_key') || '';
     els.apiKeyInput.addEventListener('input', () => {
       sessionStorage.setItem('helperllm_api_key', els.apiKeyInput.value.trim());
+    });
+    els.apiKeyInput.addEventListener('change', () => {
+      refreshDashboard().catch(console.error);
     });
 
     initCharts();

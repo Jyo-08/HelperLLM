@@ -135,9 +135,12 @@ def routes_endpoint() -> dict[str, Any]:
 
 
 @app.get("/budgets")
-def budgets_endpoint() -> dict[str, Any]:
-    """Return default and configured per-app rate limits and daily usage."""
-    return get_budgets_overview()
+def budgets_endpoint(
+    caller: dict[str, Any] = Depends(require_api_key),
+) -> dict[str, Any]:
+    """Return per-app budgets and daily usage (all apps for admin, own app otherwise)."""
+    scoped_app = None if caller.get("role") == "admin" else caller["app_id"]
+    return get_budgets_overview(app_id=scoped_app)
 
 
 @app.put("/budgets/{app_id}")
@@ -451,17 +454,25 @@ def chat_proxy(
 @app.get("/stats")
 def stats_endpoint(
     recent_limit: int = Query(default=30, ge=1, le=200),
+    caller: dict[str, Any] = Depends(require_api_key),
 ) -> dict[str, Any]:
-    """Return aggregated KPI metrics, per-model breakdown, and recent latency series."""
-    return get_stats(recent_limit=recent_limit)
+    """Return aggregated KPI metrics (all apps for admin, own app otherwise)."""
+    scoped_app = None if caller.get("role") == "admin" else caller["app_id"]
+    return get_stats(recent_limit=recent_limit, app_id=scoped_app)
 
 
 @app.get("/logs")
 def logs_endpoint(
     limit: int = Query(default=25, ge=1, le=500),
+    app_id: str | None = Query(default=None),
+    caller: dict[str, Any] = Depends(require_api_key),
 ) -> dict[str, Any]:
-    """Return recent raw call records sorted newest-first."""
-    return {"logs": get_logs(limit=limit)}
+    """Return recent call records newest-first (strictly tenant-scoped for app keys)."""
+    if caller.get("role") == "admin":
+        scoped_app = normalize_app_id(app_id) if app_id else None
+    else:
+        scoped_app = caller["app_id"]
+    return {"logs": get_logs(limit=limit, app_id=scoped_app)}
 
 
 @app.delete("/logs")

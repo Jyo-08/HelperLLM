@@ -272,8 +272,21 @@ def check_and_consume(
     return reserve_budget(raw_app_id, estimated_tokens=0, estimated_cost_usd=0.0, db_path=db_path)
 
 
-def get_budgets_overview(db_path: Path | None = None) -> dict[str, Any]:
-    """Return default limits plus all configured per-app budgets and today's usage."""
+def get_budgets_overview(
+    app_id: str | None = None, db_path: Path | None = None
+) -> dict[str, Any]:
+    """Return default limits plus configured per-app budgets (scoped if app_id is set)."""
+    if app_id:
+        budget = get_effective_budget(app_id, db_path=db_path)
+        return {
+            "defaults": {
+                "requests_per_minute": DEFAULT_RPM,
+                "daily_token_budget": DEFAULT_DAILY_TOKEN_BUDGET,
+                "daily_cost_budget_usd": DEFAULT_DAILY_COST_BUDGET_USD,
+            },
+            "apps": [{**budget, "usage": get_app_daily_usage(app_id, db_path=db_path)}],
+        }
+
     configured = list_app_budgets(db_path=db_path)
     items = []
     seen: set[str] = set()
