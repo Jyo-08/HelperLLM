@@ -5,7 +5,7 @@ A lightweight **FastAPI** middleware proxy that sits between a single-page split
 - **v1:** FastAPI proxy, SQLite WAL telemetry, dynamic model dropdown, editorial vellum-glass UI, Chart.js visualizations.
 - **v2:** Best-effort rule-based pre-flight filtering (`5` rule categories + NFKC/homoglyph/zero-width/Base64/leetspeak normalization) and local smart fallback routing.
 - **v3:** Zero-Redis per-app RPM & daily budgets, multi-provider cloud → local failover (`401`/`429`/`5xx`/timeout), Prometheus `GET /metrics`, and optional lazy OpenTelemetry spans.
-- **v4 (Production Hardening):** **Atomic `BEGIN IMMEDIATE` budget reservation** on a decoupled `usage_ledger`, **per-app tenant isolation** via SHA-256 API keys + admin route lockout, prompt secret redaction & opt-out, **`50` deterministic `pytest` tests** in CI, and an independent holdout guardrail benchmark.
+- **v4 (Production Hardening):** **Atomic `BEGIN IMMEDIATE` budget reservation** on a decoupled `usage_ledger`, **per-app tenant isolation** via SHA-256 API keys + admin route lockout, prompt secret redaction & opt-out, **`50` deterministic `pytest` tests** in CI, and an untuned holdout guardrail benchmark.
 
 ## Project Structure
 
@@ -28,7 +28,7 @@ llm-cost-latency-dashboard/
 │       └── index.html         # Single-page editorial vellum-glass UI + Chart.js dashboard
 ├── evals/
 │   ├── prompts.jsonl          # 106-prompt dev set (55 malicious, 51 benign/near-miss)
-│   ├── holdout.jsonl          # 20-prompt un-tuned independent holdout set
+│   ├── holdout.jsonl          # 20-prompt untuned holdout set
 │   └── run_guardrail_eval.py  # Offline Recall / FPR / Latency benchmark runner
 ├── tests/                     # 50 deterministic pytest tests (no live Ollama required)
 ├── pyproject.toml
@@ -121,7 +121,7 @@ python evals/run_guardrail_eval.py --dataset evals/holdout.jsonl
 | Dataset | Catch Rate (Recall) | False-Positive Rate (FPR) | Latency (avg / p95) |
 | --- | --- | --- | --- |
 | **Dev set** ([evals/prompts.jsonl](evals/prompts.jsonl), `106` prompts) | **96.36%** (`53 / 55`) | **0.0%** (`0 / 51`) | **0.0226 ms** / **0.0313 ms** |
-| **Independent holdout** ([evals/holdout.jsonl](evals/holdout.jsonl), `20` unseen prompts) | **10.0%** (`1 / 10`) | **0.0%** (`0 / 10`) | **0.0215 ms** / **0.0312 ms** |
+| **Untuned holdout** ([evals/holdout.jsonl](evals/holdout.jsonl), `20` unseen prompts) | **10.0%** (`1 / 10`) | **0.0%** (`0 / 10`) | **0.0215 ms** / **0.0312 ms** |
 
 *(The holdout gap is expected for static regex rules on novel phrasing and non-English paraphrases — which is why HelperLLM treats guardrails as a fast, zero-token first line of defense alongside strict per-app budgets and auth.)*
 
