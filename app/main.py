@@ -200,8 +200,10 @@ def revoke_key_endpoint(
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
-def metrics_endpoint() -> PlainTextResponse:
-    """Expose live telemetry in Prometheus text exposition format (0.0.4)."""
+def metrics_endpoint(
+    _: dict[str, Any] = Depends(require_admin),
+) -> PlainTextResponse:
+    """Expose live telemetry in Prometheus text exposition format (admin only)."""
     return PlainTextResponse(
         content=format_prometheus_metrics(),
         media_type="text/plain; version=0.0.4; charset=utf-8",

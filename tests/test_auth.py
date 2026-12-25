@@ -33,6 +33,7 @@ def test_missing_or_invalid_key_returns_401(isolated_env: dict) -> None:
     assert client.get("/logs").status_code == 401
     assert client.get("/stats").status_code == 401
     assert client.get("/budgets").status_code == 401
+    assert client.get("/metrics").status_code == 401
 
 
 def test_app_key_forbidden_on_admin_routes_403(isolated_env: dict) -> None:
@@ -51,6 +52,7 @@ def test_app_key_forbidden_on_admin_routes_403(isolated_env: dict) -> None:
     assert client.get("/keys", headers=app_hdr).status_code == 403
     assert client.post("/keys", headers=app_hdr, json={"app_id": "x", "role": "admin"}).status_code == 403
     assert client.delete("/keys/1", headers=app_hdr).status_code == 403
+    assert client.get("/metrics", headers=app_hdr).status_code == 403
 
 
 def test_spoofed_x_app_id_is_ignored_and_key_hashed_in_db(isolated_env: dict) -> None:
@@ -141,7 +143,7 @@ def test_prompt_secret_redaction_and_store_prompt_opt_out(isolated_env: dict) ->
             headers=app_hdr,
             json={
                 "model": "qwen2.5:1.5b",
-                "prompt": "Connect using sk-abc1234567890xyz, token=supersecret99, and my password is hunter2",
+                "prompt": "Connect using sk-abc1234567890xyz, token=supersecret99, my password is hunter2, and the password for admin is hunter2",
             },
         )
         r2 = client.post(
@@ -161,6 +163,7 @@ def test_prompt_secret_redaction_and_store_prompt_opt_out(isolated_env: dict) ->
     assert "supersecret99" not in logs[1]["prompt"]
     assert "hunter2" not in logs[1]["prompt"]
     assert "my password is [REDACTED]" in logs[1]["prompt"]
+    assert "the password for admin is [REDACTED]" in logs[1]["prompt"]
 
 
 def test_non_admin_cannot_disable_guardrails(isolated_env: dict) -> None:

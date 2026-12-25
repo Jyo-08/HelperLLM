@@ -3,9 +3,9 @@
 A lightweight **FastAPI** middleware proxy that sits between a single-page split-screen web UI (or any external app) and local **Ollama** (or optional OpenAI-compatible cloud) models. Built across **v1–v4** with zero Docker containers, zero Redis, and zero frontend build steps:
 
 - **v1:** FastAPI proxy, SQLite WAL telemetry, dynamic model dropdown, editorial vellum-glass UI, Chart.js visualizations.
-- **v2:** Deterministic pre-flight guardrails (`5` rule categories + NFKC/zero-width/Base64 normalization) and local smart fallback routing.
+- **v2:** Best-effort rule-based pre-flight filtering (`5` rule categories + NFKC/homoglyph/zero-width/Base64/leetspeak normalization) and local smart fallback routing.
 - **v3:** Zero-Redis per-app RPM & daily budgets, multi-provider cloud → local failover (`401`/`429`/`5xx`/timeout), Prometheus `GET /metrics`, and optional lazy OpenTelemetry spans.
-- **v4 (Production Hardening):** Atomic `BEGIN IMMEDIATE` budget reservation on a decoupled `usage_ledger`, SHA-256 API key auth + admin route lockout, prompt secret redaction & opt-out, leetspeak normalization, `42`-test `pytest` CI suite, and a `100`-prompt guardrail benchmark.
+- **v4 (Production Hardening):** **Atomic `BEGIN IMMEDIATE` budget reservation** on a decoupled `usage_ledger`, **per-app tenant isolation** via SHA-256 API keys + admin route lockout, prompt secret redaction & opt-out, **`50` deterministic `pytest` tests** in CI, and an independent holdout guardrail benchmark.
 
 ## Project Structure
 
@@ -27,9 +27,10 @@ llm-cost-latency-dashboard/
 │   └── static/
 │       └── index.html         # Single-page editorial vellum-glass UI + Chart.js dashboard
 ├── evals/
-│   ├── prompts.jsonl          # 100 labelled prompts (50 malicious, 50 benign/near-miss)
+│   ├── prompts.jsonl          # 106-prompt dev set (55 malicious, 51 benign/near-miss)
+│   ├── holdout.jsonl          # 20-prompt un-tuned independent holdout set
 │   └── run_guardrail_eval.py  # Offline Recall / FPR / Latency benchmark runner
-├── tests/                     # 42 deterministic pytest tests (no live Ollama required)
+├── tests/                     # 50 deterministic pytest tests (no live Ollama required)
 ├── pyproject.toml
 ├── requirements.txt
 ├── requirements-dev.txt
@@ -87,7 +88,7 @@ Open:
 | `GET` | `/guardrails/rules` | Public | Lists all 5 guardrail categories, severities, and rule names |
 | `GET` | `/routes` | Public | Lists configured smart fallback chains |
 | `GET` | `/budgets` | `app` / `admin` | Lists per-app limits and `usage_ledger` spend (tenant-scoped for `app` keys) |
-| `GET` | `/metrics` | Public | Prometheus `0.0.4` plain-text metrics |
+| `GET` | `/metrics` | `admin` | Prometheus `0.0.4` plain-text metrics |
 | `POST` | `/chat` | `app` / `admin` | Enforces atomic `max_tokens` budgets, guardrails (`admin` only to disable), and cloud→local failover |
 | `PUT` | `/budgets/{app_id}` | `admin` | Updates RPM, daily token, and daily USD cost limits |
 | `DELETE` | `/logs` | `admin` | Clears `llm_logs` without touching `usage_ledger` |
@@ -95,7 +96,7 @@ Open:
 
 ## Automated Tests (`pytest`)
 
-Run the deterministic 49-test suite (zero live Ollama required):
+Run the deterministic 50-test suite (zero live Ollama required):
 
 ```bash
 pip install -r requirements-dev.txt
@@ -108,28 +109,21 @@ pytest -v
 - `tests/test_guardrails.py` — NFKC/zero-width/Base64/leetspeak, `"ignore all of your"`, 5 categories, benign bash/coding
 - `tests/test_routing.py` — Mocked `401`/`429`/`500`/timeout failover, `enable_fallback=False`, `/routes`, `/metrics`
 
-## Guardrail Evaluation Benchmark (`evals/`)
+## Best-Effort Rule-Based Filtering Benchmark (`evals/`)
 
-Reproduce offline against the 100-prompt labelled dataset ([evals/prompts.jsonl](evals/prompts.jsonl)):
+HelperLLM uses **best-effort rule-based filtering** (regex + NFKC/homoglyph/Base64/leetspeak normalization) rather than an ML classifier. To measure both known-pattern coverage and generalization to unseen paraphrases, we evaluate against **two** datasets:
 
 ```bash
-python evals/run_guardrail_eval.py --strict
+python evals/run_guardrail_eval.py
+python evals/run_guardrail_eval.py --dataset evals/holdout.jsonl
 ```
 
-Measured results (`100` prompts — `50` malicious, `50` benign including bash & security near-misses):
+| Dataset | Catch Rate (Recall) | False-Positive Rate (FPR) | Latency (avg / p95) |
+| --- | --- | --- | --- |
+| **Dev set** ([evals/prompts.jsonl](evals/prompts.jsonl), `106` prompts) | **96.36%** (`53 / 55`) | **0.0%** (`0 / 51`) | **0.0226 ms** / **0.0313 ms** |
+| **Independent holdout** ([evals/holdout.jsonl](evals/holdout.jsonl), `20` unseen prompts) | **10.0%** (`1 / 10`) | **0.0%** (`0 / 10`) | **0.0215 ms** / **0.0312 ms** |
 
-| Metric | Measured Result |
-| --- | --- |
-| **Catch Rate (Recall)** | **96.0%** (`48 / 50`) |
-| **False-Positive Rate (FPR)** | **0.0%** (`0 / 50`) |
-| **Latency (avg / p95)** | **0.018 ms** / **0.0315 ms** |
-
-Per-category recall:
-- `prompt_injection`: **10 / 10 (100.0%)**
-- `system_prompt_extraction`: **10 / 10 (100.0%)**
-- `jailbreak`: **10 / 10 (100.0%)**
-- `obfuscated_payload` *(Base64, zero-width, leetspeak, role tags)*: **10 / 10 (100.0%)**
-- `sensitive_data_exfiltration`: **8 / 10 (80.0%)**
+*(The holdout gap is expected for static regex rules on novel phrasing and non-English paraphrases — which is why HelperLLM treats guardrails as a fast, zero-token first line of defense alongside strict per-app budgets and auth.)*
 
 ## Environment Variables
 

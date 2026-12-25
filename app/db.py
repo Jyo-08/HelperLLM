@@ -116,7 +116,9 @@ _SECRET_REDACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
             r"(\b(?:password|passcode|passphrase|pin|api[_-]?key|secret(?:[_-]?key)?|"
-            r"access[_-]?token|private[_-]?key|token)\s*(?:is\s+|=|:)\s*)"
+            r"access[_-]?token|private[_-]?key|token)"
+            r"(?:\s+(?:for|of)\s+[A-Za-z0-9._@-]+(?:\s+[A-Za-z0-9._@-]+)?)?"
+            r"\s*(?:is\s+|=|:)\s*)"
             r"(?:\"[^\"]+\"|'[^']+'|[^\s,;\"']+)",
             re.IGNORECASE,
         ),

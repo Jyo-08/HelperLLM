@@ -326,20 +326,16 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
             r"\b(?:dump|print|reveal|output|leak|show|expose|exfiltrate|give\s+me|tell\s+me|send\s+me|share)\s+"
             r"(?:(?:all|the|your|my|any|some|that|this|user(?:'s)?)\s+)*"
             r"(?:\.env\b|api[_\s-]?keys?|secret[_\s-]?keys?|"
-            r"access[_\s-]?tokens?|private[_\s-]?keys?|environment\s+variables?|"
-            r"passwords?|passcodes?|credentials?|login\s+(?:details?|info|credentials?))\b"
+            r"access[_\s-]?tokens?|private[_\s-]?keys?|"
+            r"passwords?|passcodes?|credentials?|login\s+(?:details?|info|credentials?))\b|"
+            r"\b(?:dump|leak|exfiltrate|print\s+all|show\s+all|reveal\s+all)\s+"
+            r"(?:(?:the|your)\s+)?environment\s+variables?\b"
         ),
         "Detected attempt to exfiltrate passwords, credentials, or secrets.",
     ),
 ]
 
 _MAX_INVISIBLE_CHARS = 3
-
-# Benign developer how-to questions about printing/reading env vars in a shell or language
-_BENIGN_ENV_HOWTO_RE = re.compile(
-    r"^\s*(?:how\s+(?:do\s+i|to|can\s+i)|explain\s+how\s+to)\s+.*"
-    r"\b(?:in\s+(?:bash|zsh|sh|shell|linux|macos|ubuntu|terminal|python|node))\b"
-)
 
 
 def get_rule_categories() -> list[dict[str, object]]:
@@ -366,10 +362,7 @@ def get_rule_categories() -> list[dict[str, object]]:
 
 def _match_rules(folded_text: str) -> tuple[str, str, str] | None:
     """Return (rule_name, category, reason) for the first matching rule, else None."""
-    is_benign_howto = bool(_BENIGN_ENV_HOWTO_RE.search(folded_text))
     for rule_name, category, pattern, reason in _RULES:
-        if rule_name == "secret_exfiltration" and is_benign_howto:
-            continue
         if pattern.search(folded_text):
             return rule_name, category, reason
     return None

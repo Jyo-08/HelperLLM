@@ -116,6 +116,7 @@ def test_routes_and_prometheus_metrics_endpoints(isolated_env: dict) -> None:
     assert r_routes.status_code == 200
     assert "cloud:gpt-4o-mini" in r_routes.json()["routes"]
 
-    r_metrics = client.get("/metrics")
+    admin_hdr = {"Authorization": f"Bearer {isolated_env['admin_key']}"}
+    r_metrics = client.get("/metrics", headers=admin_hdr)
     assert r_metrics.status_code == 200
     assert "helperllm_requests_total" in r_metrics.text
