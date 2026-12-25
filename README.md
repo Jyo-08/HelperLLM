@@ -29,7 +29,9 @@ HelperLLM/
 │   └── static/
 │       └── index.html         # Single-page editorial vellum-glass UI + Chart.js dashboard
 ├── docs/
-│   └── screenshot.png         # Dashboard UI preview
+│   ├── screenshot.png             # Dashboard overview + pre-flight guardrail block
+│   ├── screenshot_multimodel.png  # Multi-model bar chart, success reply & Budgets drawer
+│   └── screenshot_docs.png        # Interactive FastAPI OpenAPI (/docs) preview
 ├── evals/
 │   ├── prompts.jsonl          # 106-prompt dev set (55 malicious, 51 benign/near-miss)
 │   ├── holdout.jsonl          # 20-prompt untuned holdout set
@@ -42,34 +44,100 @@ HelperLLM/
 └── README.md
 ```
 
-## Quickstart
+## Run on Your Own Laptop
+
+### Step 1 — Clone the repository
 
 ```bash
 git clone https://github.com/Jyo-08/HelperLLM.git
 cd HelperLLM
+```
 
+### Step 2 — Create a virtual environment and install dependencies
+
+**macOS / Linux:**
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-
-# Pull lightweight local Ollama models (recommended for 8 GB RAM Macs)
-ollama pull qwen2.5:1.5b       # Default · fast & accurate (~986 MB)
-ollama pull qwen2.5:0.5b       # Ultra-fast (~397 MB)
-ollama pull llama3.2:1b        # Meta model for comparisons (~1.3 GB)
-ollama pull nomic-embed-text   # Optional: embedding model to test live fallback (~274 MB)
-
-# Issue an admin or app API key (stored as SHA-256 hash in SQLite)
-.venv/bin/python -m app.auth --app-id default --role admin
-
-# Or bootstrap dev keys on startup via env vars:
-# HELPERLLM_BOOTSTRAP_ADMIN_KEY=hlk_admin_dev HELPERLLM_BOOTSTRAP_APP_KEY=hlk_app_dev \
-.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open:
-- **Dashboard UI:** http://127.0.0.1:8000 (paste your `hlk_...` key into the **API Key** box)
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+### Step 3 — Issue an API key (or bootstrap dev keys)
+
+API keys are stored strictly as **SHA-256 hashes** in `llm_logs.db` (created automatically on first startup):
+
+```bash
+# Option A: Generate a persistent admin key and print it once
+python -m app.auth --app-id default --role admin
+
+# Option B: Bootstrap dev keys automatically on server startup
+export HELPERLLM_BOOTSTRAP_ADMIN_KEY=hlk_admin_local_dev
+export HELPERLLM_BOOTSTRAP_APP_KEY=hlk_app_local_dev
+```
+
+### Step 4 — Start the HelperLLM server
+
+```bash
+uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open **http://127.0.0.1:8000** in your browser, paste your `hlk_...` key into the **API Key** box (saved in `sessionStorage` for your browser tab), and start testing prompts.
+
+- **Dashboard UI:** http://127.0.0.1:8000
 - **Interactive API Docs:** http://127.0.0.1:8000/docs
-- **Prometheus Metrics:** http://127.0.0.1:8000/metrics
+- **Prometheus Metrics (`admin` key):** `GET /metrics`
+
+---
+
+## Using Your Own Local Ollama Models
+
+HelperLLM connects directly to your local Ollama daemon (`http://localhost:11434` by default) and **auto-discovers every model installed on your laptop** via `GET /models`.
+
+### 1. Install & verify Ollama
+Install Ollama from https://ollama.com, then check that it is running and list your existing models:
+
+```bash
+ollama list
+```
+
+If the daemon isn't running yet, launch the Ollama desktop app or run `ollama serve` in another terminal.
+
+### 2. Use existing models or pull new ones
+Any model printed by `ollama list` appears automatically in the **Model** dropdown — no code edits required. For **8 GB RAM laptops**, lightweight models respond in 1–4 seconds without swap pressure:
+
+```bash
+ollama pull qwen2.5:1.5b       # Fast & accurate (~986 MB, default)
+ollama pull qwen2.5:0.5b       # Ultra-fast (~397 MB)
+ollama pull llama3.2:1b        # Meta Llama 1B for side-by-side comparison (~1.3 GB)
+ollama pull nomic-embed-text   # Optional: embedding model to test live fallback (~274 MB)
+```
+
+*(If your laptop has 16 GB+ RAM, you can also pull larger models like `mistral`, `gemma2`, or `llama3.1`.)*
+
+### 3. Customize pricing, fallback chains & Ollama host (optional)
+- **Reference USD pricing ([app/pricing.py](app/pricing.py)):** Add your model's input/output rates per 1M tokens to `MODEL_PRICING_USD_PER_1M` (unmapped models fall back to `default`).
+- **Fallback chains ([app/routing.py](app/routing.py)):** Add custom failover lists to `DEFAULT_FALLBACK_CHAINS` (e.g., `"mistral:latest": ["qwen2.5:1.5b", "qwen2.5:0.5b"]`).
+- **Custom/remote Ollama port:** Export `OLLAMA_BASE_URL=http://<host>:<port>` before starting `uvicorn`.
+
+---
+
+## Screenshots
+
+### Multi-Model Comparison, Live Reply & Budgets Drawer
+Shows `qwen2.5:1.5b` vs. `llama3.2:1b` token usage, a live `SUCCESS` response, status-colored latency segments, and the expanded **Budgets & Metrics** drawer.
+
+![Multi-model comparison and Budgets drawer](docs/screenshot_multimodel.png)
+
+### Interactive OpenAPI / Swagger Docs (`/docs`)
+
+![FastAPI OpenAPI Docs](docs/screenshot_docs.png)
 
 ## v4 Hardening Architecture
 
