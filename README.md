@@ -76,7 +76,7 @@ Open:
 ### 1. Atomic Two-Phase Budget Ledger (`app/limiter.py`, `app/db.py`)
 - **`usage_ledger` table** tracks `(app_id, utc_date)` independently from `llm_logs`, so `DELETE /logs` never resets an app's daily token or USD spend.
 - **Pre-Flight (`BEGIN IMMEDIATE`):** Reserves estimated tokens/cost under a SQLite write lock before calling upstream (prevents TOCTOU concurrent overshoot; returns `HTTP 429` + `Retry-After` if over cap).
-- **Post-Flight (`try ... finally`):** Reconciles actual tokens/cost (`0` on blocked/error/crash) so reservations never leak.
+- **Post-Flight (`try ... finally`):** Reconciles actual tokens/cost (`0` on blocked/error/crash) so reservations never leak. On startup, `release_stale_reservations()` clears any orphaned `reserved_tokens` left by a killed process *(note: assumes a single server process sharing `llm_logs.db`)*.
 - **Accurate Latency Stats:** `avg_latency_ms` and `p95_latency_ms` exclude `blocked` and `rate_limited` rows so sub-millisecond rejections don't skew model latency.
 
 ### 2. SHA-256 API Key Auth & Privacy (`app/auth.py`, `app/db.py`)
