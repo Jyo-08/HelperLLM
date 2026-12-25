@@ -94,7 +94,7 @@ class KeyCreateRequest(BaseModel):
 def serve_ui() -> FileResponse | HTMLResponse:
     """Serve the unified split-screen Prompt Tester + Live Dashboard UI."""
     if INDEX_FILE.is_file():
-        return FileResponse(INDEX_FILE)
+        return FileResponse(INDEX_FILE, headers={"Cache-Control": "no-store"})
     return HTMLResponse(
         content=(
             "<html><body style='font-family:system-ui;padding:2rem;'>"
