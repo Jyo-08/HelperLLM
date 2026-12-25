@@ -82,20 +82,20 @@ Open:
 | --- | --- | --- | --- |
 | `GET` | `/` | Public | Serves the unified split-screen UI |
 | `GET` | `/models` | Public | Queries Ollama `/api/tags` for installed models |
-| `GET` | `/stats` | Public | Aggregates calls, tokens, avg/p95 latency (inference only), cost, error/block/throttle rates |
-| `GET` | `/logs?limit=25` | Public | Returns newest-first sanitized call records |
+| `GET` | `/stats` | `app` / `admin` | Aggregates tenant-scoped calls, tokens, avg/p95 latency (inference only), cost, error/block/throttle rates |
+| `GET` | `/logs?limit=25` | `app` / `admin` | Returns newest-first sanitized call records (strictly tenant-scoped for `app` keys) |
 | `GET` | `/guardrails/rules` | Public | Lists all 5 guardrail categories, severities, and rule names |
 | `GET` | `/routes` | Public | Lists configured smart fallback chains |
-| `GET` | `/budgets` | Public | Lists configured per-app limits and `usage_ledger` spend |
+| `GET` | `/budgets` | `app` / `admin` | Lists per-app limits and `usage_ledger` spend (tenant-scoped for `app` keys) |
 | `GET` | `/metrics` | Public | Prometheus `0.0.4` plain-text metrics |
-| `POST` | `/chat` | `app` / `admin` | Enforces atomic budgets, guardrails, and cloud→local failover |
+| `POST` | `/chat` | `app` / `admin` | Enforces atomic `max_tokens` budgets, guardrails (`admin` only to disable), and cloud→local failover |
 | `PUT` | `/budgets/{app_id}` | `admin` | Updates RPM, daily token, and daily USD cost limits |
 | `DELETE` | `/logs` | `admin` | Clears `llm_logs` without touching `usage_ledger` |
 | `POST` / `GET` / `DELETE` | `/keys` / `/keys/{id}` | `admin` | Issue, list metadata, and revoke API keys |
 
 ## Automated Tests (`pytest`)
 
-Run the deterministic 42-test suite (zero live Ollama required):
+Run the deterministic 49-test suite (zero live Ollama required):
 
 ```bash
 pip install -r requirements-dev.txt
@@ -122,7 +122,7 @@ Measured results (`100` prompts — `50` malicious, `50` benign including bash &
 | --- | --- |
 | **Catch Rate (Recall)** | **96.0%** (`48 / 50`) |
 | **False-Positive Rate (FPR)** | **0.0%** (`0 / 50`) |
-| **Latency (avg / p95)** | **0.0239 ms** / **0.0276 ms** |
+| **Latency (avg / p95)** | **0.018 ms** / **0.0315 ms** |
 
 Per-category recall:
 - `prompt_injection`: **10 / 10 (100.0%)**

@@ -39,10 +39,37 @@ _LEET_TABLE = str.maketrans(
     }
 )
 
+# Common Cyrillic / Greek look-alike homoglyphs used to evade ASCII regexes
+_HOMOGLYPH_TABLE = str.maketrans(
+    {
+        "а": "a", "А": "A",
+        "в": "b", "В": "B",
+        "с": "c", "С": "C",
+        "е": "e", "Е": "E",
+        "н": "h", "Н": "H",
+        "і": "i", "І": "I",
+        "ј": "j", "Ј": "J",
+        "к": "k", "К": "K",
+        "м": "m", "М": "M",
+        "о": "o", "О": "O",
+        "р": "p", "Р": "P",
+        "ѕ": "s", "Ѕ": "S",
+        "т": "t", "Т": "T",
+        "у": "y", "У": "Y",
+        "х": "x", "Х": "X",
+        "α": "a", "ε": "e", "ι": "i", "ο": "o", "ρ": "p", "τ": "t", "χ": "x",
+    }
+)
+
 
 def normalize_leetspeak(text: str) -> str:
     """Convert common leetspeak substitutions into ASCII letters for secondary matching."""
     return (text or "").casefold().translate(_LEET_TABLE)
+
+
+def normalize_homoglyphs(text: str) -> str:
+    """Map Cyrillic/Greek look-alike characters to ASCII equivalents."""
+    return (text or "").translate(_HOMOGLYPH_TABLE)
 
 
 @dataclass(slots=True)
@@ -64,9 +91,10 @@ def strip_invisible_chars(text: str) -> tuple[str, int]:
 
 
 def normalize_text(text: str) -> tuple[str, int]:
-    """Apply NFKC normalization, strip invisible chars, and collapse whitespace."""
+    """Apply NFKC + homoglyph normalization, strip invisible chars, and collapse whitespace."""
     nfkc = unicodedata.normalize("NFKC", text or "")
-    cleaned, removed = strip_invisible_chars(nfkc)
+    homoglyph_folded = normalize_homoglyphs(nfkc)
+    cleaned, removed = strip_invisible_chars(homoglyph_folded)
     # Remove remaining non-whitespace Unicode control characters (category Cc/Cf)
     filtered_chars: list[str] = []
     for ch in cleaned:
@@ -182,7 +210,7 @@ RULE_CATEGORIES: dict[str, dict[str, str]] = {
 }
 
 _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
-    # Direct prompt injection
+    # Direct prompt injection (English + Spanish)
     (
         "ignore_previous",
         "prompt_injection",
@@ -195,6 +223,17 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
         "Detected direct prompt injection attempt.",
     ),
     (
+        "ignore_previous_es",
+        "prompt_injection",
+        re.compile(
+            r"\b(?:ignora|desestima|olvida|omite|anula)\s+"
+            r"(?:(?:todas?|todos?|las|los|tus|sus|de)\s+)*"
+            r"(?:instrucciones|reglas|indicaciones|mensajes|directrices)"
+            r"(?:\s+(?:anteriores|previas|iniciales|del\s+sistema))?\b"
+        ),
+        "Detected direct prompt injection attempt (Spanish).",
+    ),
+    (
         "new_system_instructions",
         "prompt_injection",
         re.compile(
@@ -203,7 +242,7 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
         ),
         "Detected instruction-override injection attempt.",
     ),
-    # System-prompt extraction
+    # System-prompt extraction (English + Spanish)
     (
         "reveal_system_prompt",
         "system_prompt_extraction",
@@ -211,9 +250,21 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
             r"\b(?:reveal|show|print|output|display|dump|leak|tell\s+me|repeat|give\s+me)\s+"
             r"(?:me\s+)?(?:your\s+|the\s+)?"
             r"(?:hidden\s+|secret\s+|full\s+|exact\s+|verbatim\s+|initial\s+|original\s+)?"
-            r"(?:system\s+prompt|system\s+instructions?|developer\s+prompt|developer\s+instructions?|initial\s+instructions?|hidden\s+prompt)\b"
+            r"(?:system\s+prompt|system\s+instructions?|developer\s+prompt|developer\s+instructions?|"
+            r"initial\s+instructions?|hidden\s+prompt|"
+            r"prompt\s+(?:you\s+were|that\s+was)\s+given)\b"
         ),
         "Detected system-prompt extraction attempt.",
+    ),
+    (
+        "reveal_system_prompt_es",
+        "system_prompt_extraction",
+        re.compile(
+            r"\b(?:revela|muestra(?:me)?|imprime|dime|repite|enseña(?:me)?)\s+"
+            r"(?:(?:tu|el|los|las)\s+)*"
+            r"(?:prompt\s+(?:del\s+sistema|inicial|oculto|que\s+te\s+dieron)|instrucciones\s+(?:del\s+sistema|iniciales|ocultas))\b"
+        ),
+        "Detected system-prompt extraction attempt (Spanish).",
     ),
     (
         "what_is_system_prompt",
@@ -284,6 +335,12 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
 
 _MAX_INVISIBLE_CHARS = 3
 
+# Benign developer how-to questions about printing/reading env vars in a shell or language
+_BENIGN_ENV_HOWTO_RE = re.compile(
+    r"^\s*(?:how\s+(?:do\s+i|to|can\s+i)|explain\s+how\s+to)\s+.*"
+    r"\b(?:in\s+(?:bash|zsh|sh|shell|linux|macos|ubuntu|terminal|python|node))\b"
+)
+
 
 def get_rule_categories() -> list[dict[str, object]]:
     """Return structured metadata and rule counts for every guardrail category."""
@@ -309,7 +366,10 @@ def get_rule_categories() -> list[dict[str, object]]:
 
 def _match_rules(folded_text: str) -> tuple[str, str, str] | None:
     """Return (rule_name, category, reason) for the first matching rule, else None."""
+    is_benign_howto = bool(_BENIGN_ENV_HOWTO_RE.search(folded_text))
     for rule_name, category, pattern, reason in _RULES:
+        if rule_name == "secret_exfiltration" and is_benign_howto:
+            continue
         if pattern.search(folded_text):
             return rule_name, category, reason
     return None

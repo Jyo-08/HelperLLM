@@ -109,9 +109,15 @@ _SECRET_REDACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bBearer\s+[A-Za-z0-9._-]{10,}", re.IGNORECASE), "Bearer [REDACTED]"),
     (re.compile(r"\b(?:sk|hlk)_[A-Za-z0-9_-]{8,}"), "[REDACTED_KEY]"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{16,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\bAIza[A-Za-z0-9_-]{20,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
     (
         re.compile(
-            r"(\b(?:password|passcode|api[_-]?key|secret|token)\s*[:=]\s*)([^\s,;\"']+)",
+            r"(\b(?:password|passcode|passphrase|pin|api[_-]?key|secret(?:[_-]?key)?|"
+            r"access[_-]?token|private[_-]?key|token)\s*(?:is\s+|=|:)\s*)"
+            r"(?:\"[^\"]+\"|'[^']+'|[^\s,;\"']+)",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",

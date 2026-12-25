@@ -217,6 +217,12 @@ def chat_proxy(
     """Proxy a prompt through auth, atomic budgets, guardrails, and fallback routing."""
     # Strict caller identity: derived strictly from verified API key (ignores X-App-Id)
     app_id = normalize_app_id(caller["app_id"])
+    if not body.enable_guardrails and caller.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role required to disable guardrails.",
+        )
+
     requested_model = body.model.strip()
     prompt = body.prompt
     timestamp = datetime.now(timezone.utc).isoformat()
