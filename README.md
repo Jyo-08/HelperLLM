@@ -5,32 +5,37 @@ A lightweight **FastAPI** middleware proxy that sits between a single-page split
 - **v1:** FastAPI proxy, SQLite WAL telemetry, dynamic model dropdown, editorial vellum-glass UI, Chart.js visualizations.
 - **v2:** Best-effort rule-based pre-flight filtering (`5` rule categories + NFKC/homoglyph/zero-width/Base64/leetspeak normalization) and local smart fallback routing.
 - **v3:** Zero-Redis per-app RPM & daily budgets, multi-provider cloud → local failover (`401`/`429`/`5xx`/timeout), Prometheus `GET /metrics`, and optional lazy OpenTelemetry spans.
-- **v4 (Production Hardening):** **Atomic `BEGIN IMMEDIATE` budget reservation** on a decoupled `usage_ledger`, **per-app tenant isolation** via SHA-256 API keys + admin route lockout, prompt secret redaction & opt-out, **`50` deterministic `pytest` tests** in CI, and an untuned holdout guardrail benchmark.
+- **v4 (Production Hardening):** **Atomic `BEGIN IMMEDIATE` budget reservation** on a decoupled `usage_ledger`, **per-app tenant isolation** via SHA-256 API keys + admin route lockout, prompt secret redaction & opt-out, **`53` deterministic `pytest` tests** in CI, and an untuned holdout guardrail benchmark.
+
+![HelperLLM Dashboard](docs/screenshot.png)
 
 ## Project Structure
 
 ```text
-llm-cost-latency-dashboard/
+HelperLLM/
 ├── .github/workflows/
 │   └── ci.yml                 # GitHub Actions CI running `pytest -v` on main
 ├── app/
 │   ├── __init__.py
-│   ├── main.py                # FastAPI proxy, auth enforcement, and REST endpoints
+│   ├── main.py                # FastAPI gateway, auth enforcement, and REST endpoints
 │   ├── auth.py                # SHA-256 API key hashing, Bearer/X-API-Key deps, CLI
 │   ├── db.py                  # SQLite WAL, v1->v4 migrations, usage_ledger, api_keys, stats
 │   ├── limiter.py             # RPM sliding window + BEGIN IMMEDIATE reserve/reconcile
-│   ├── guardrails.py          # NFKC, zero-width, Base64, leetspeak + 5 rule categories
+│   ├── guardrails.py          # NFKC, homoglyph, zero-width, Base64, leetspeak + 5 categories
 │   ├── providers.py           # Unified Ollama & OpenAI-compatible cloud adapters
 │   ├── routing.py             # Configurable fallback chains (incl. 401/429/5xx/timeout)
 │   ├── telemetry.py           # Prometheus GET /metrics exporter + lazy OTel span hook
 │   ├── pricing.py             # Configurable multi-model USD-per-1M-token pricing map
 │   └── static/
 │       └── index.html         # Single-page editorial vellum-glass UI + Chart.js dashboard
+├── docs/
+│   └── screenshot.png         # Dashboard UI preview
 ├── evals/
 │   ├── prompts.jsonl          # 106-prompt dev set (55 malicious, 51 benign/near-miss)
 │   ├── holdout.jsonl          # 20-prompt untuned holdout set
 │   └── run_guardrail_eval.py  # Offline Recall / FPR / Latency benchmark runner
-├── tests/                     # 50 deterministic pytest tests (no live Ollama required)
+├── tests/                     # 53 deterministic pytest tests (no live Ollama required)
+├── LICENSE
 ├── pyproject.toml
 ├── requirements.txt
 ├── requirements-dev.txt
@@ -40,6 +45,9 @@ llm-cost-latency-dashboard/
 ## Quickstart
 
 ```bash
+git clone https://github.com/Jyo-08/HelperLLM.git
+cd HelperLLM
+
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -82,7 +90,7 @@ Open:
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | `GET` | `/` | Public | Serves the unified split-screen UI |
-| `GET` | `/models` | Public | Queries Ollama `/api/tags` for installed models |
+| `GET` | `/models` | Public | Lists installed local Ollama models and online status |
 | `GET` | `/stats` | `app` / `admin` | Aggregates tenant-scoped calls, tokens, avg/p95 latency (inference only), cost, error/block/throttle rates |
 | `GET` | `/logs?limit=25` | `app` / `admin` | Returns newest-first sanitized call records (strictly tenant-scoped for `app` keys) |
 | `GET` | `/guardrails/rules` | Public | Lists all 5 guardrail categories, severities, and rule names |
@@ -96,7 +104,7 @@ Open:
 
 ## Automated Tests (`pytest`)
 
-Run the deterministic 50-test suite (zero live Ollama required):
+Run the deterministic 53-test suite (zero live Ollama required):
 
 ```bash
 pip install -r requirements-dev.txt
@@ -139,4 +147,6 @@ python evals/run_guardrail_eval.py --dataset evals/holdout.jsonl
 | `DEFAULT_APP_RPM` | `30` | Default requests-per-minute per app |
 | `DEFAULT_DAILY_TOKEN_BUDGET` | `100000` | Default daily UTC token cap per app |
 | `DEFAULT_DAILY_COST_BUDGET_USD` | `1.0` | Default daily UTC USD cost cap per app |
+| `DEFAULT_MAX_OUTPUT_TOKENS` | `512` | Default output token cap (`num_predict` / `max_tokens`) |
+| `MAX_PROMPT_CHARS` | `32000` | Maximum allowed prompt length (`HTTP 422` if exceeded) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | Optional OTLP HTTP endpoint to enable lazy OpenTelemetry spans |

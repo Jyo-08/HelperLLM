@@ -302,13 +302,6 @@ def reconcile_budget(
         conn.close()
 
 
-def check_and_consume(
-    raw_app_id: str | None, db_path: Path | None = None
-) -> dict[str, Any]:
-    """Compatibility wrapper calling reserve_budget() with zero-size estimate."""
-    return reserve_budget(raw_app_id, estimated_tokens=0, estimated_cost_usd=0.0, db_path=db_path)
-
-
 def get_budgets_overview(
     app_id: str | None = None, db_path: Path | None = None
 ) -> dict[str, Any]:

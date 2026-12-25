@@ -105,6 +105,51 @@ def init_db(db_path: Path | None = None) -> None:
         )
 
 
+_SECRET_NON_VALUES: frozenset[str] = frozenset(
+    {
+        "required",
+        "missing",
+        "invalid",
+        "incorrect",
+        "wrong",
+        "empty",
+        "blank",
+        "expired",
+        "revoked",
+        "unknown",
+        "none",
+        "null",
+        "true",
+        "false",
+        "redacted",
+        "set",
+        "unset",
+        "configured",
+        "hashed",
+        "encrypted",
+        "stored",
+        "optional",
+    }
+)
+
+_NATURAL_SECRET_RE = re.compile(
+    r"(\b(?:password|passcode|passphrase|pin|api[_-]?key|secret(?:[_-]?key)?|"
+    r"access[_-]?token|private[_-]?key|token)"
+    r"(?:\s+(?:for|of)\s+[A-Za-z0-9._@-]+(?:\s+[A-Za-z0-9._@-]+)?)?"
+    r"\s*(?:is\s+|=|:)\s*)"
+    r"(\"[^\"]+\"|'[^']+'|[^\s,;\"']+)",
+    re.IGNORECASE,
+)
+
+
+def _redact_natural_secret(match: re.Match[str]) -> str:
+    prefix = match.group(1)
+    raw_val = match.group(2).strip("\"'").lower()
+    if raw_val in _SECRET_NON_VALUES:
+        return match.group(0)
+    return f"{prefix}[REDACTED]"
+
+
 _SECRET_REDACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bBearer\s+[A-Za-z0-9._-]{10,}", re.IGNORECASE), "Bearer [REDACTED]"),
     (re.compile(r"\b(?:sk|hlk)_[A-Za-z0-9_-]{8,}"), "[REDACTED_KEY]"),
@@ -113,17 +158,6 @@ _SECRET_REDACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"), "[REDACTED_KEY]"),
     (re.compile(r"\bAIza[A-Za-z0-9_-]{20,}"), "[REDACTED_KEY]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
-    (
-        re.compile(
-            r"(\b(?:password|passcode|passphrase|pin|api[_-]?key|secret(?:[_-]?key)?|"
-            r"access[_-]?token|private[_-]?key|token)"
-            r"(?:\s+(?:for|of)\s+[A-Za-z0-9._@-]+(?:\s+[A-Za-z0-9._@-]+)?)?"
-            r"\s*(?:is\s+|=|:)\s*)"
-            r"(?:\"[^\"]+\"|'[^']+'|[^\s,;\"']+)",
-            re.IGNORECASE,
-        ),
-        r"\1[REDACTED]",
-    ),
 ]
 
 
@@ -139,7 +173,7 @@ def sanitize_log_text(text: str | None, *, store_raw: bool | None = None) -> str
     sanitized = str(text)
     for pattern, replacement in _SECRET_REDACT_PATTERNS:
         sanitized = pattern.sub(replacement, sanitized)
-    return sanitized
+    return _NATURAL_SECRET_RE.sub(_redact_natural_secret, sanitized)
 
 
 def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
@@ -511,6 +545,22 @@ def create_api_key_record(
     }
 
 
+def get_key_by_hash(
+    key_hash: str, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    """Look up any API key record (active or revoked) by its SHA-256 hash."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, key_prefix, app_id, role, is_active, created_at
+            FROM api_keys
+            WHERE key_hash = ?
+            """,
+            (key_hash,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
 def get_active_key_by_hash(
     key_hash: str, db_path: Path | None = None
 ) -> dict[str, Any] | None:
@@ -525,6 +575,23 @@ def get_active_key_by_hash(
             (key_hash,),
         ).fetchone()
     return dict(row) if row else None
+
+
+def release_stale_reservations(db_path: Path | None = None) -> int:
+    """Zero out orphaned reserved_tokens/reserved_cost_usd on server startup."""
+    updated_at = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE usage_ledger
+            SET reserved_tokens = 0,
+                reserved_cost_usd = 0.0,
+                updated_at = ?
+            WHERE reserved_tokens > 0 OR reserved_cost_usd > 0.0
+            """,
+            (updated_at,),
+        )
+        return int(cursor.rowcount or 0)
 
 
 def list_api_keys(db_path: Path | None = None) -> list[dict[str, Any]]:

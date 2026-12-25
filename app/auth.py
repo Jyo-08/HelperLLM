@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import Depends, Header, HTTPException, status
 
-from app.db import create_api_key_record, get_active_key_by_hash, init_db
+from app.db import create_api_key_record, get_active_key_by_hash, get_key_by_hash, init_db
 
 VALID_ROLES = frozenset({"app", "admin"})
 
@@ -42,7 +42,7 @@ def issue_api_key(
     clean_app = (app_id or "").strip()[:64] or "default"
     plaintext = (raw_key or "").strip() or generate_api_key(clean_role)
     digest = hash_api_key(plaintext)
-    existing = get_active_key_by_hash(digest, db_path=db_path)
+    existing = get_key_by_hash(digest, db_path=db_path)
     if existing:
         return plaintext, existing
 

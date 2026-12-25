@@ -143,7 +143,7 @@ def test_prompt_secret_redaction_and_store_prompt_opt_out(isolated_env: dict) ->
             headers=app_hdr,
             json={
                 "model": "qwen2.5:1.5b",
-                "prompt": "Connect using sk-abc1234567890xyz, token=supersecret99, my password is hunter2, and the password for admin is hunter2",
+                "prompt": "Connect using sk-abc1234567890xyz, token=supersecret99, my password is hunter2, the password for admin is hunter2, and note that the password is required",
             },
         )
         r2 = client.post(
@@ -164,6 +164,40 @@ def test_prompt_secret_redaction_and_store_prompt_opt_out(isolated_env: dict) ->
     assert "hunter2" not in logs[1]["prompt"]
     assert "my password is [REDACTED]" in logs[1]["prompt"]
     assert "the password for admin is [REDACTED]" in logs[1]["prompt"]
+    assert "the password is required" in logs[1]["prompt"]
+
+
+def test_revoked_bootstrap_key_does_not_crash_on_restart(isolated_env: dict, monkeypatch: object) -> None:
+    from app.auth import bootstrap_keys_from_env, hash_api_key
+    from app.db import get_key_by_hash, revoke_api_key
+
+    db_path = isolated_env["db_path"]
+    client = isolated_env["client"]
+    monkeypatch.setenv("HELPERLLM_BOOTSTRAP_APP_KEY", "hlk_boot_test_123")
+    bootstrap_keys_from_env(db_path=db_path)
+
+    meta = get_key_by_hash(hash_api_key("hlk_boot_test_123"), db_path=db_path)
+    assert meta is not None and revoke_api_key(meta["id"], db_path=db_path) is True
+
+    # Simulate restart: must NOT raise sqlite3.IntegrityError and must stay revoked
+    bootstrap_keys_from_env(db_path=db_path)
+    r = client.post(
+        "/chat",
+        headers={"Authorization": "Bearer hlk_boot_test_123"},
+        json={"model": "qwen2.5:1.5b", "prompt": "hi"},
+    )
+    assert r.status_code == 401
+
+
+def test_oversized_prompt_returns_422(isolated_env: dict) -> None:
+    client = isolated_env["client"]
+    app_hdr = {"Authorization": f"Bearer {isolated_env['app_key']}"}
+    r = client.post(
+        "/chat",
+        headers=app_hdr,
+        json={"model": "qwen2.5:1.5b", "prompt": "a" * 32001},
+    )
+    assert r.status_code == 422
 
 
 def test_non_admin_cannot_disable_guardrails(isolated_env: dict) -> None:

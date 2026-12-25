@@ -22,6 +22,7 @@ from app.db import (
     init_db,
     insert_log,
     list_api_keys,
+    release_stale_reservations,
     revoke_api_key,
     upsert_app_budget,
 )
@@ -37,23 +38,35 @@ INDEX_FILE = STATIC_DIR / "index.html"
 REQUEST_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "45"))
 
 
+MAX_PROMPT_CHARS = int(os.getenv("MAX_PROMPT_CHARS", "32000"))
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    release_stale_reservations()
     bootstrap_keys_from_env()
     yield
 
 
 app = FastAPI(
-    title="Unified LLM Cost & Latency Dashboard",
-    description="Lightweight FastAPI proxy logging Ollama latency, tokens, and estimated USD cost to SQLite.",
-    version="0.1.0",
+    title="HelperLLM — LLM Cost, Latency & Gateway",
+    description=(
+        "FastAPI LLM gateway with atomic per-app budgets, SHA-256 API key auth, "
+        "best-effort rule-based guardrails, and cloud-to-local Ollama failover."
+    ),
+    version="4.0.0",
     lifespan=lifespan,
 )
 
 
 class ChatRequest(BaseModel):
-    prompt: str = Field(..., min_length=1, description="Prompt text to send to Ollama.")
+    prompt: str = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_PROMPT_CHARS,
+        description="Prompt text to send upstream (max 32,000 chars by default).",
+    )
     model: str = Field(
         default="qwen2.5:1.5b",
         min_length=1,

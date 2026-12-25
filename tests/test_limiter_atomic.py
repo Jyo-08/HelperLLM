@@ -196,3 +196,24 @@ def test_long_reply_cap_passed_to_providers_and_prevents_200_token_overshoot(
     assert seen_caps[0] is not None and seen_caps[0] <= 180
     assert r2.status_code == 429
     assert r2.json()["limit_type"] == "daily_token_budget"
+
+
+def test_release_stale_reservations_clears_orphans_on_startup(tmp_path: Path) -> None:
+    from app.db import release_stale_reservations
+
+    db_path = tmp_path / "stale.db"
+    init_db(db_path)
+    reset_rpm_windows()
+
+    r1 = reserve_budget("orphan-app", estimated_tokens=100, estimated_cost_usd=0.001, db_path=db_path)
+    reconcile_budget(r1["reservation"], actual_tokens=40, actual_cost_usd=0.0002)
+    # Simulate an interrupted in-flight request that never reached finally
+    r2 = reserve_budget("orphan-app", estimated_tokens=120, estimated_cost_usd=0.001, db_path=db_path)
+    assert r2["allowed"] is True
+    assert get_app_daily_usage("orphan-app", db_path=db_path)["reserved_tokens"] == 120
+
+    cleared = release_stale_reservations(db_path=db_path)
+    assert cleared == 1
+    usage = get_app_daily_usage("orphan-app", db_path=db_path)
+    assert usage["reserved_tokens"] == 0
+    assert usage["actual_tokens"] == 40
