@@ -24,6 +24,7 @@ from app.pricing import calculate_cost
 DEFAULT_RPM = int(os.getenv("DEFAULT_APP_RPM", "30"))
 DEFAULT_DAILY_TOKEN_BUDGET = int(os.getenv("DEFAULT_DAILY_TOKEN_BUDGET", "100000"))
 DEFAULT_DAILY_COST_BUDGET_USD = float(os.getenv("DEFAULT_DAILY_COST_BUDGET_USD", "1.0"))
+DEFAULT_MAX_OUTPUT_TOKENS = int(os.getenv("DEFAULT_MAX_OUTPUT_TOKENS", "512"))
 
 _WINDOW_SECONDS = 60.0
 _lock = threading.Lock()
@@ -57,13 +58,20 @@ def _seconds_until_utc_midnight() -> int:
     return max(1, int((tomorrow - now).total_seconds()))
 
 
-def estimate_request_budget(prompt: str, model: str) -> tuple[int, float]:
-    """Estimate pre-flight prompt + completion tokens and USD cost for reservation."""
+def estimate_request_budget(
+    prompt: str,
+    model: str,
+    max_output_tokens: int | None = None,
+) -> tuple[int, int, int, float]:
+    """Estimate (prompt_tokens, output_cap, total_tokens, cost_usd) for reservation."""
     est_prompt_tokens = max(16, len(prompt) // 4 + 16)
-    est_completion_tokens = 64
-    est_total = est_prompt_tokens + est_completion_tokens
-    est_cost = calculate_cost(model, est_prompt_tokens, est_completion_tokens)
-    return est_total, est_cost
+    output_cap = max(
+        1,
+        int(max_output_tokens if max_output_tokens is not None else DEFAULT_MAX_OUTPUT_TOKENS),
+    )
+    est_total = est_prompt_tokens + output_cap
+    est_cost = calculate_cost(model, est_prompt_tokens, output_cap)
+    return est_prompt_tokens, output_cap, est_total, est_cost
 
 
 def _check_and_consume_rpm(app_id: str, rpm_limit: int) -> tuple[bool, int, int]:
@@ -89,6 +97,7 @@ def reserve_budget(
     prompt: str = "",
     model: str = "qwen2.5:1.5b",
     *,
+    max_output_tokens: int | None = None,
     estimated_tokens: int | None = None,
     estimated_cost_usd: float | None = None,
     db_path: Path | None = None,
@@ -117,8 +126,11 @@ def reserve_budget(
         }
 
     # 2. Atomic SQLite reservation inside BEGIN IMMEDIATE write lock
-    est_tokens, est_cost = estimate_request_budget(prompt, model)
-    if estimated_tokens is not None:
+    est_prompt, output_cap, est_tokens, est_cost = estimate_request_budget(
+        prompt, model, max_output_tokens=max_output_tokens
+    )
+    explicit_override = estimated_tokens is not None
+    if explicit_override:
         est_tokens = max(0, int(estimated_tokens))
     if estimated_cost_usd is not None:
         est_cost = max(0.0, float(estimated_cost_usd))
@@ -151,6 +163,29 @@ def reserve_budget(
 
         used_tokens = int(row["reserved_tokens"]) + int(row["actual_tokens"])
         used_cost = float(row["reserved_cost_usd"]) + float(row["actual_cost_usd"])
+
+        # When caller didn't force max_output_tokens, clamp output cap to remaining budget
+        if not explicit_override and max_output_tokens is None:
+            remaining_for_output = (token_limit - used_tokens) - est_prompt
+            if remaining_for_output < 1:
+                conn.execute("ROLLBACK")
+                return {
+                    "allowed": False,
+                    "app_id": app_id,
+                    "limit_type": "daily_token_budget",
+                    "retry_after_seconds": _seconds_until_utc_midnight(),
+                    "error": (
+                        f"Daily token budget exceeded for '{app_id}' "
+                        f"({used_tokens}/{token_limit} tokens used/reserved)."
+                    ),
+                    "budget": budget,
+                    "reservation": None,
+                }
+            if remaining_for_output < output_cap:
+                output_cap = remaining_for_output
+                est_tokens = est_prompt + output_cap
+                if estimated_cost_usd is None:
+                    est_cost = calculate_cost(model, est_prompt, output_cap)
 
         if used_tokens + est_tokens > token_limit:
             conn.execute("ROLLBACK")
@@ -209,12 +244,14 @@ def reserve_budget(
         "retry_after_seconds": 0,
         "error": None,
         "rpm_used": rpm_used,
+        "max_output_tokens": output_cap,
         "budget": budget,
         "reservation": {
             "app_id": app_id,
             "utc_date": utc_date,
             "reserved_tokens": est_tokens,
             "reserved_cost_usd": est_cost,
+            "max_output_tokens": output_cap,
             "db_path": db_path,
         },
     }

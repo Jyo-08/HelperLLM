@@ -38,7 +38,12 @@ def parse_model_target(target: str) -> tuple[str, str]:
     return "ollama", cleaned
 
 
-def call_ollama(model: str, prompt: str, timeout: int = 45) -> dict[str, Any]:
+def call_ollama(
+    model: str,
+    prompt: str,
+    timeout: int = 45,
+    max_output_tokens: int | None = None,
+) -> dict[str, Any]:
     """Send a single /api/generate request to local Ollama."""
     payload: dict[str, Any] = {
         "model": model,
@@ -47,6 +52,8 @@ def call_ollama(model: str, prompt: str, timeout: int = 45) -> dict[str, Any]:
     }
     if "qwen3" in model.lower():
         payload["think"] = False
+    if max_output_tokens is not None:
+        payload["options"] = {"num_predict": int(max_output_tokens)}
 
     start = time.perf_counter()
     try:
@@ -97,7 +104,12 @@ def call_ollama(model: str, prompt: str, timeout: int = 45) -> dict[str, Any]:
         }
 
 
-def call_cloud_openai(model: str, prompt: str, timeout: int = 45) -> dict[str, Any]:
+def call_cloud_openai(
+    model: str,
+    prompt: str,
+    timeout: int = 45,
+    max_output_tokens: int | None = None,
+) -> dict[str, Any]:
     """Send a chat completion to an OpenAI-compatible cloud endpoint."""
     api_key = os.getenv("CLOUD_API_KEY", CLOUD_API_KEY).strip()
     base_url = os.getenv("CLOUD_BASE_URL", CLOUD_BASE_URL).rstrip("/")
@@ -111,6 +123,13 @@ def call_cloud_openai(model: str, prompt: str, timeout: int = 45) -> dict[str, A
             "latency_ms": 0.0,
         }
 
+    cloud_body: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if max_output_tokens is not None:
+        cloud_body["max_tokens"] = int(max_output_tokens)
+
     start = time.perf_counter()
     try:
         resp = requests.post(
@@ -119,10 +138,7 @@ def call_cloud_openai(model: str, prompt: str, timeout: int = 45) -> dict[str, A
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
             },
-            json={
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-            },
+            json=cloud_body,
             timeout=timeout,
         )
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -174,9 +190,18 @@ def call_cloud_openai(model: str, prompt: str, timeout: int = 45) -> dict[str, A
         }
 
 
-def generate_completion(target: str, prompt: str, timeout: int = 45) -> dict[str, Any]:
+def generate_completion(
+    target: str,
+    prompt: str,
+    timeout: int = 45,
+    max_output_tokens: int | None = None,
+) -> dict[str, Any]:
     """Dispatch a single completion call to the right provider adapter."""
     provider, model = parse_model_target(target)
     if provider == "cloud":
-        return call_cloud_openai(model, prompt, timeout=timeout)
-    return call_ollama(model, prompt, timeout=timeout)
+        return call_cloud_openai(
+            model, prompt, timeout=timeout, max_output_tokens=max_output_tokens
+        )
+    return call_ollama(
+        model, prompt, timeout=timeout, max_output_tokens=max_output_tokens
+    )

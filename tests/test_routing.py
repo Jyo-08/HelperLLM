@@ -20,7 +20,7 @@ def test_cloud_401_and_429_and_timeout_trigger_local_fallback(isolated_env: dict
     client = isolated_env["client"]
     app_hdr = {"Authorization": f"Bearer {isolated_env['app_key']}"}
 
-    def fake_provider(target: str, prompt: str, timeout: int = 45) -> dict:
+    def fake_provider(target: str, prompt: str, timeout: int = 45, **kwargs: object) -> dict:
         if target == "cloud:gpt-4o-mini":
             return {
                 "ok": False,
@@ -62,7 +62,7 @@ def test_fallback_disabled_stops_on_first_failure(isolated_env: dict) -> None:
     client = isolated_env["client"]
     app_hdr = {"Authorization": f"Bearer {isolated_env['app_key']}"}
 
-    def fake_429(target: str, prompt: str, timeout: int = 45) -> dict:
+    def fake_429(target: str, prompt: str, timeout: int = 45, **kwargs: object) -> dict:
         return {
             "ok": False,
             "provider": "cloud",

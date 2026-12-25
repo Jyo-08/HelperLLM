@@ -71,6 +71,12 @@ class ChatRequest(BaseModel):
         default=None,
         description="Override LOG_RAW_PROMPTS per request (false stores '[REDACTED]').",
     )
+    max_tokens: int | None = Field(
+        default=None,
+        ge=1,
+        le=8192,
+        description="Maximum output tokens to generate and reserve against budget.",
+    )
 
 
 class BudgetUpdateRequest(BaseModel):
@@ -217,7 +223,12 @@ def chat_proxy(
     start = time.perf_counter()
 
     # 1. Per-app RPM + atomic two-phase budget reservation
-    limit_check = reserve_budget(app_id, prompt=prompt, model=requested_model)
+    limit_check = reserve_budget(
+        app_id,
+        prompt=prompt,
+        model=requested_model,
+        max_output_tokens=body.max_tokens,
+    )
     if not limit_check["allowed"]:
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         retry_after = int(limit_check["retry_after_seconds"])
@@ -279,6 +290,7 @@ def chat_proxy(
         )
 
     reservation = limit_check.get("reservation")
+    effective_max_output_tokens = limit_check.get("max_output_tokens")
     actual_tokens = 0
     actual_cost_usd = 0.0
 
@@ -335,7 +347,10 @@ def chat_proxy(
         routed = execute_with_fallback(
             requested_model,
             lambda candidate: generate_completion(
-                candidate, prompt, timeout=REQUEST_TIMEOUT_SECONDS
+                candidate,
+                prompt,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                max_output_tokens=effective_max_output_tokens,
             ),
             enable_fallback=body.enable_fallback,
         )
