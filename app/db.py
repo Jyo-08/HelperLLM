@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import os
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +52,18 @@ CREATE TABLE IF NOT EXISTS usage_ledger (
     PRIMARY KEY (app_id, utc_date)
 );
 
+CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_hash TEXT NOT NULL UNIQUE,
+    key_prefix TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'app',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys (key_hash);
+
 CREATE INDEX IF NOT EXISTS idx_llm_logs_timestamp ON llm_logs (timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_llm_logs_model ON llm_logs (model);
 """
@@ -91,6 +105,35 @@ def init_db(db_path: Path | None = None) -> None:
         )
 
 
+_SECRET_REDACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._-]{10,}", re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r"\b(?:sk|hlk)_[A-Za-z0-9_-]{8,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"), "[REDACTED_KEY]"),
+    (
+        re.compile(
+            r"(\b(?:password|passcode|api[_-]?key|secret|token)\s*[:=]\s*)([^\s,;\"']+)",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+]
+
+
+def sanitize_log_text(text: str | None, *, store_raw: bool | None = None) -> str | None:
+    """Redact inline secrets or opt out of storing raw prompt/response text."""
+    if text is None:
+        return None
+    env_store = os.getenv("LOG_RAW_PROMPTS", "true").strip().lower() not in ("0", "false", "no")
+    should_store = env_store if store_raw is None else bool(store_raw)
+    if not should_store:
+        return "[REDACTED]"
+
+    sanitized = str(text)
+    for pattern, replacement in _SECRET_REDACT_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+    return sanitized
+
+
 def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
     """Insert a single telemetry record (safe to run in FastAPI BackgroundTasks)."""
     timestamp = record.get("timestamp") or datetime.now(timezone.utc).isoformat()
@@ -106,6 +149,9 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
     fallback_used = 1 if record.get("fallback_used") else 0
     guardrail_category = record.get("guardrail_category")
     attempts_count = max(1, int(record.get("attempts_count", 1) or 1))
+    store_raw = record.get("store_prompt")
+    clean_prompt = sanitize_log_text(str(record.get("prompt", "")), store_raw=store_raw) or ""
+    clean_response = sanitize_log_text(record.get("response"), store_raw=store_raw)
 
     with _connect(db_path) as conn:
         conn.execute(
@@ -134,8 +180,8 @@ def insert_log(record: dict[str, Any], db_path: Path | None = None) -> None:
                 app_id,
                 model,
                 requested_model,
-                str(record.get("prompt", "")),
-                record.get("response"),
+                clean_prompt,
+                clean_response,
                 prompt_tokens,
                 completion_tokens,
                 total_tokens,
@@ -406,3 +452,70 @@ def get_app_daily_usage(
         "actual_cost_usd": round(actual_cost, 8),
         "cost_today_usd": round(reserved_cost + actual_cost, 8),
     }
+
+
+def create_api_key_record(
+    key_hash: str,
+    key_prefix: str,
+    app_id: str,
+    role: str = "app",
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Insert a new hashed API key record (never stores plaintext keys)."""
+    created_at = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO api_keys (key_hash, key_prefix, app_id, role, is_active, created_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            """,
+            (key_hash, key_prefix, app_id, role, created_at),
+        )
+        key_id = int(cursor.lastrowid or 0)
+    return {
+        "id": key_id,
+        "key_prefix": key_prefix,
+        "app_id": app_id,
+        "role": role,
+        "is_active": 1,
+        "created_at": created_at,
+    }
+
+
+def get_active_key_by_hash(
+    key_hash: str, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    """Look up an active API key record by its SHA-256 hash."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, key_prefix, app_id, role, is_active, created_at
+            FROM api_keys
+            WHERE key_hash = ? AND is_active = 1
+            """,
+            (key_hash,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_api_keys(db_path: Path | None = None) -> list[dict[str, Any]]:
+    """List all API key metadata (never returns key_hash or plaintext)."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, key_prefix, app_id, role, is_active, created_at
+            FROM api_keys
+            ORDER BY id DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def revoke_api_key(key_id: int, db_path: Path | None = None) -> bool:
+    """Deactivate an API key by ID. Returns True if a row was updated."""
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE api_keys SET is_active = 0 WHERE id = ? AND is_active = 1",
+            (int(key_id),),
+        )
+        return int(cursor.rowcount or 0) > 0

@@ -10,11 +10,21 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from fastapi import BackgroundTasks, FastAPI, Header, Query
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from app.db import clear_logs, get_logs, get_stats, init_db, insert_log, upsert_app_budget
+from app.auth import bootstrap_keys_from_env, issue_api_key, require_admin, require_api_key
+from app.db import (
+    clear_logs,
+    get_logs,
+    get_stats,
+    init_db,
+    insert_log,
+    list_api_keys,
+    revoke_api_key,
+    upsert_app_budget,
+)
 from app.guardrails import get_rule_categories, scan_prompt
 from app.limiter import get_budgets_overview, normalize_app_id, reconcile_budget, reserve_budget
 from app.providers import generate_completion
@@ -30,6 +40,7 @@ REQUEST_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "45"))
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    bootstrap_keys_from_env()
     yield
 
 
@@ -56,12 +67,21 @@ class ChatRequest(BaseModel):
         default=True,
         description="Automatically fail over down the configured routing chain on errors.",
     )
+    store_prompt: bool | None = Field(
+        default=None,
+        description="Override LOG_RAW_PROMPTS per request (false stores '[REDACTED]').",
+    )
 
 
 class BudgetUpdateRequest(BaseModel):
     requests_per_minute: int = Field(..., ge=1, le=10000)
     daily_token_budget: int = Field(..., ge=1, le=100_000_000)
     daily_cost_budget_usd: float = Field(..., gt=0.0, le=10000.0)
+
+
+class KeyCreateRequest(BaseModel):
+    app_id: str = Field(..., min_length=1, max_length=64)
+    role: str = Field(default="app", pattern="^(app|admin)$")
 
 
 @app.get("/", response_model=None)
@@ -121,8 +141,12 @@ def budgets_endpoint() -> dict[str, Any]:
 
 
 @app.put("/budgets/{app_id}")
-def update_budget_endpoint(app_id: str, body: BudgetUpdateRequest) -> dict[str, Any]:
-    """Create or update rate limit and daily token/cost budget for an app_id."""
+def update_budget_endpoint(
+    app_id: str,
+    body: BudgetUpdateRequest,
+    _: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    """Create or update rate limit and daily token/cost budget for an app_id (admin only)."""
     normalized = normalize_app_id(app_id)
     updated = upsert_app_budget(
         normalized,
@@ -131,6 +155,39 @@ def update_budget_endpoint(app_id: str, body: BudgetUpdateRequest) -> dict[str, 
         daily_cost_budget_usd=body.daily_cost_budget_usd,
     )
     return {"status": "ok", "budget": updated}
+
+
+@app.post("/keys", status_code=status.HTTP_201_CREATED)
+def create_key_endpoint(
+    body: KeyCreateRequest,
+    _: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    """Issue a new app or admin API key (admin only; plaintext returned once)."""
+    plaintext, meta = issue_api_key(body.app_id, role=body.role)
+    return {"status": "ok", "api_key": plaintext, "key": meta}
+
+
+@app.get("/keys")
+def list_keys_endpoint(
+    _: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    """List API key metadata without hashes or plaintext (admin only)."""
+    return {"keys": list_api_keys()}
+
+
+@app.delete("/keys/{key_id}")
+def revoke_key_endpoint(
+    key_id: int,
+    _: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    """Revoke an API key by ID (admin only)."""
+    revoked = revoke_api_key(key_id)
+    if not revoked:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Active API key id={key_id} not found.",
+        )
+    return {"status": "ok", "revoked_id": key_id}
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
@@ -146,10 +203,11 @@ def metrics_endpoint() -> PlainTextResponse:
 def chat_proxy(
     body: ChatRequest,
     background_tasks: BackgroundTasks,
-    x_app_id: str | None = Header(default=None, alias="X-App-Id"),
+    caller: dict[str, Any] = Depends(require_api_key),
 ) -> JSONResponse:
-    """Proxy a prompt through rate limits, guardrails, and fallback routing, then log async."""
-    app_id = normalize_app_id(x_app_id)
+    """Proxy a prompt through auth, atomic budgets, guardrails, and fallback routing."""
+    # Strict caller identity: derived strictly from verified API key (ignores X-App-Id)
+    app_id = normalize_app_id(caller["app_id"])
     requested_model = body.model.strip()
     prompt = body.prompt
     timestamp = datetime.now(timezone.utc).isoformat()
@@ -178,6 +236,7 @@ def chat_proxy(
             "fallback_used": False,
             "guardrail_category": None,
             "attempts_count": 0,
+            "store_prompt": body.store_prompt,
         }
         background_tasks.add_task(insert_log, record)
         record_chat_span(
@@ -244,6 +303,7 @@ def chat_proxy(
                     "fallback_used": False,
                     "guardrail_category": guard["category"],
                     "attempts_count": 0,
+                    "store_prompt": body.store_prompt,
                 }
                 background_tasks.add_task(insert_log, record)
                 return JSONResponse(
@@ -303,6 +363,7 @@ def chat_proxy(
                 "fallback_used": fallback_used,
                 "guardrail_category": None,
                 "attempts_count": attempts_count,
+                "store_prompt": body.store_prompt,
             }
             background_tasks.add_task(insert_log, record)
             record_chat_span(
@@ -355,6 +416,7 @@ def chat_proxy(
             "fallback_used": fallback_used,
             "guardrail_category": None,
             "attempts_count": attempts_count,
+            "store_prompt": body.store_prompt,
         }
         background_tasks.add_task(insert_log, record)
         return JSONResponse(
@@ -403,7 +465,7 @@ def logs_endpoint(
 
 
 @app.delete("/logs")
-def reset_logs_endpoint() -> dict[str, Any]:
-    """Clear all recorded call logs without touching the schema or app state."""
+def reset_logs_endpoint(_: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Clear all recorded call logs without touching usage_ledger or schema (admin only)."""
     deleted = clear_logs()
     return {"status": "ok", "deleted": deleted}

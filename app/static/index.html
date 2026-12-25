@@ -246,7 +246,7 @@
 
     .field { margin-bottom: 14px; }
 
-    select, input[type="text"], textarea {
+    select, input[type="text"], input[type="password"], textarea {
       width: 100%;
       font-family: inherit;
       font-size: 13.5px;
@@ -259,12 +259,12 @@
       transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
     }
 
-    select:hover, input[type="text"]:hover {
+    select:hover, input[type="text"]:hover, input[type="password"]:hover {
       background: var(--vellum-solid);
       border-color: var(--hairline-strong);
     }
 
-    select:focus, input[type="text"]:focus, textarea:focus {
+    select:focus, input[type="text"]:focus, input[type="password"]:focus, textarea:focus {
       background: #ffffff;
       border-color: var(--accent);
       box-shadow: 0 0 0 3px var(--accent-soft);
@@ -710,8 +710,8 @@
               </select>
             </div>
             <div>
-              <label for="appIdInput">App ID</label>
-              <input id="appIdInput" type="text" value="default" placeholder="default" autocomplete="off" />
+              <label for="apiKeyInput">API Key</label>
+              <input id="apiKeyInput" type="password" placeholder="hlk_..." autocomplete="off" />
             </div>
           </div>
 
@@ -863,7 +863,7 @@
       resetBtn: document.getElementById('resetBtn'),
       chatForm: document.getElementById('chatForm'),
       modelSelect: document.getElementById('modelSelect'),
-      appIdInput: document.getElementById('appIdInput'),
+      apiKeyInput: document.getElementById('apiKeyInput'),
       promptInput: document.getElementById('promptInput'),
       guardrailsToggle: document.getElementById('guardrailsToggle'),
       fallbackToggle: document.getElementById('fallbackToggle'),
@@ -1248,18 +1248,18 @@
       event.preventDefault();
       const prompt = els.promptInput.value.trim();
       const model = els.modelSelect.value || 'qwen2.5:1.5b';
-      const appId = (els.appIdInput.value || '').trim() || 'default';
+      const apiKey = (els.apiKeyInput.value || '').trim();
       if (!prompt) return;
+
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
       els.sendBtn.disabled = true;
       els.sendBtn.innerHTML = '<span class="spinner"></span>Sending';
       try {
         const res = await fetch('/chat', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-App-Id': appId,
-          },
+          headers,
           body: JSON.stringify({
             prompt,
             model,
@@ -1268,7 +1268,21 @@
           }),
         });
         const data = await res.json();
-        renderChatResult(data);
+        if (!res.ok && !data.status) {
+          renderChatResult({
+            status: 'error',
+            model,
+            latency_ms: 0,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+            estimated_cost_usd: 0,
+            timestamp: new Date().toISOString(),
+            error: data.detail || ('HTTP ' + res.status),
+          });
+        } else {
+          renderChatResult(data);
+        }
         setTimeout(() => refreshDashboard().catch(console.error), 120);
       } catch (err) {
         renderChatResult({
@@ -1289,13 +1303,20 @@
     }
 
     async function resetDatabase() {
-      const ok = window.confirm('Clear all logged call history from llm_logs.db? This cannot be undone.');
+      const ok = window.confirm('Clear all logged call history from llm_logs.db? Usage ledger will remain intact.');
       if (!ok) return;
+
+      const apiKey = (els.apiKeyInput.value || '').trim();
+      const headers = apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {};
 
       els.resetBtn.disabled = true;
       try {
-        const res = await fetch('/logs', { method: 'DELETE' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const res = await fetch('/logs', { method: 'DELETE', headers });
+        if (!res.ok) {
+          let detail = 'HTTP ' + res.status;
+          try { const err = await res.json(); if (err.detail) detail = err.detail; } catch {}
+          throw new Error(detail);
+        }
         els.responseMeta.innerHTML = '';
         els.responseTimestamp.textContent = '—';
         els.responseBody.className = 'reply-area empty';
@@ -1328,6 +1349,11 @@
         els.promptInput.value = btn.getAttribute('data-prompt') || '';
         els.promptInput.focus();
       });
+    });
+
+    els.apiKeyInput.value = sessionStorage.getItem('helperllm_api_key') || '';
+    els.apiKeyInput.addEventListener('input', () => {
+      sessionStorage.setItem('helperllm_api_key', els.apiKeyInput.value.trim());
     });
 
     initCharts();

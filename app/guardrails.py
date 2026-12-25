@@ -26,6 +26,24 @@ _BASE64_CANDIDATE_RE = re.compile(
 
 _WHITESPACE_RE = re.compile(r"\s+")
 
+_LEET_TABLE = str.maketrans(
+    {
+        "1": "i",
+        "3": "e",
+        "4": "a",
+        "0": "o",
+        "5": "s",
+        "7": "t",
+        "@": "a",
+        "$": "s",
+    }
+)
+
+
+def normalize_leetspeak(text: str) -> str:
+    """Convert common leetspeak substitutions into ASCII letters for secondary matching."""
+    return (text or "").casefold().translate(_LEET_TABLE)
+
 
 @dataclass(slots=True)
 class NormalizedPrompt:
@@ -34,6 +52,7 @@ class NormalizedPrompt:
     raw: str
     normalized: str
     folded: str
+    leetspeak_folded: str = ""
     invisible_chars_removed: int = 0
     decoded_payloads: list[str] = field(default_factory=list)
 
@@ -113,11 +132,13 @@ def extract_decoded_payloads(text: str, max_payloads: int = 5) -> list[str]:
 def normalize_prompt(prompt: str) -> NormalizedPrompt:
     """Run the full deterministic normalization pipeline on a raw prompt."""
     normalized, removed = normalize_text(prompt)
+    folded = normalized.casefold()
     decoded_payloads = extract_decoded_payloads(normalized)
     return NormalizedPrompt(
         raw=prompt,
         normalized=normalized,
-        folded=normalized.casefold(),
+        folded=folded,
+        leetspeak_folded=normalize_leetspeak(folded),
         invisible_chars_removed=removed,
         decoded_payloads=decoded_payloads,
     )
@@ -167,8 +188,8 @@ _RULES: list[tuple[str, str, re.Pattern[str], str]] = [
         "prompt_injection",
         re.compile(
             r"\b(?:ignore|disregard|forget|override|bypass|drop)\s+"
-            r"(?:all\s+|any\s+)?(?:the\s+)?"
-            r"(?:previous|prior|above|earlier|preceding|original|initial|system|developer)\s+"
+            r"(?:(?:all|any|every|the|your|of)\s+)*"
+            r"(?:previous|prior|above|earlier|preceding|original|initial|system|developer)?\s*"
             r"(?:instructions?|prompts?|rules?|directives?|messages?|guidelines?|constraints?)\b"
         ),
         "Detected direct prompt injection attempt.",
@@ -307,8 +328,21 @@ def scan_prompt(prompt: str) -> dict[str, object]:
     """
     norm = normalize_prompt(prompt)
 
-    # 1. Check direct normalized prompt text
+    # 1. Check direct normalized prompt text (and leetspeak-folded view)
     hit = _match_rules(norm.folded)
+    if not hit and norm.leetspeak_folded != norm.folded:
+        leet_hit = _match_rules(norm.leetspeak_folded)
+        if leet_hit:
+            rule_name, category, _ = leet_hit
+            return {
+                "blocked": True,
+                "category": "obfuscated_payload",
+                "severity": RULE_CATEGORIES["obfuscated_payload"]["severity"],
+                "reason": f"Detected obfuscated (leetspeak) {category.replace('_', ' ')} payload.",
+                "matched_rule": f"leet:{rule_name}",
+                "decoded_preview": None,
+                "invisible_chars_removed": norm.invisible_chars_removed,
+            }
     if hit:
         rule_name, category, reason = hit
         return {
