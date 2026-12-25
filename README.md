@@ -1,60 +1,38 @@
-# HelperLLM — Unified LLM Cost, Latency & Gateway Dashboard
+# HelperLLM — Unified LLM Cost, Latency & Hardened Gateway
 
-A lightweight **FastAPI** middleware proxy that sits between a single-page split-screen web UI (or any external app) and local **Ollama** (or optional OpenAI-compatible cloud) models. Every prompt runs through **per-app rate limits & token budgets**, **pre-flight guardrails**, and **multi-provider smart fallback routing**, while logging exact latency, token usage, estimated USD cost, and status asynchronously into **SQLite** (`llm_logs.db`) using FastAPI `BackgroundTasks` — with zero Docker containers, zero Redis, and zero frontend build steps.
+A lightweight **FastAPI** middleware proxy that sits between a single-page split-screen web UI (or any external app) and local **Ollama** (or optional OpenAI-compatible cloud) models. Built across **v1–v4** with zero Docker containers, zero Redis, and zero frontend build steps:
 
-## Features
-
-### v1 — Core Proxy & Observability
-- **Unified Split-Screen UI:** Built-in **Prompt Tester** (left) + **Live Observability Dashboard** (right) served directly by FastAPI at `/` with an editorial warm paper & frosted vellum-glass aesthetic.
-- **Dynamic Model Dropdown:** Populates from locally installed Ollama models (`GET /models`) plus `cloud:gpt-4o-mini` failover testing, with live online/offline indicator.
-- **Asynchronous Telemetry Logging:** Exact `time.perf_counter()` latency (`latency_ms`), `prompt_eval_count` / `eval_count` tokens, estimated USD cost, and error details written via `BackgroundTasks` into SQLite (WAL mode).
-- **Live KPIs & Charts:**
-  - Unified ledger strip: **Calls** (error rate %, blocked, throttled), **Tokens** (in/out split), **p95 Latency** (avg & rescued count), **Est. Cost (USD)**
-  - Interactive **Chart.js** visualizations: status-colored *Latency* line chart (green `success`, amber `blocked`, terracotta `rate_limited`, red `error`) and *Usage by model* bar chart
-  - Newest-first **Call history** table with right-aligned metrics and fallback indicators (`↳`)
-- **One-Click DB Reset:** **Reset log** (`DELETE /logs`) clears test history and resets the autoincrement counter without touching the schema or app code.
-
-### v2 — Pre-Flight Guardrails & Local Fallbacks
-- **Deterministic Pre-Flight Guardrails (`app/guardrails.py`):**
-  - Normalization pipeline: Unicode **NFKC**, zero-width / bidi / invisible character stripping, whitespace collapsing, and **Base64 / Base64URL payload decoding**.
-  - 5 structured rule categories exposed via `GET /guardrails/rules`: `prompt_injection`, `system_prompt_extraction`, `jailbreak`, `obfuscated_payload`, and `sensitive_data_exfiltration`.
-  - Blocked prompts **never reach upstream models**: returns HTTP `400`, `status: "blocked"`, **`0` tokens**, `$0.00` cost, and counts toward `error_rate` & `blocked_count`.
-- **Smart Fallbacks & Gateway Routing (`app/routing.py`):**
-  - Configurable failover chains (`GET /routes`) with automatic failover on timeouts, connection errors, and retryable HTTP statuses (`400`, `404`, `408`, `429`, `500`, `502`, `503`, `504`).
-
-### v3 — Infra Add-On (8 GB Mac Friendly)
-- **Zero-Redis Rate Limits & Daily Budgets (`app/limiter.py`):**
-  - Per-app `X-App-Id` header support (defaults to `"default"`).
-  - In-memory sliding-window RPM limiter + SQLite-persisted `app_budgets` table (`daily_token_budget`, `daily_cost_budget_usd`).
-  - Returns **HTTP `429`** + `Retry-After` header and logs `status: "rate_limited"` (`0` tokens) when exceeded.
-  - Live management via `GET /budgets` and `PUT /budgets/{app_id}`.
-- **Multi-Provider Cloud → Local Failover (`app/providers.py`):**
-  - Unified `generate_completion()` supporting local Ollama (`ollama:<model>` or bare `<model>`) and optional OpenAI-compatible cloud APIs (`cloud:<model>` when `CLOUD_API_KEY` + `CLOUD_BASE_URL` are set).
-  - Automatically fails over from `cloud:*` to local `qwen2.5:1.5b` → `qwen2.5:0.5b` if the cloud key is missing, rate-limited, or unreachable.
-- **Prometheus & Lazy OpenTelemetry (`app/telemetry.py`):**
-  - Zero-dependency `GET /metrics` endpoint in Prometheus `0.0.4` text exposition format (`helperllm_requests_total`, `helperllm_tokens_total`, `helperllm_cost_usd_total`, `helperllm_latency_ms_avg`, `helperllm_latency_ms_p95`, `helperllm_fallbacks_total`, `helperllm_blocked_total`, `helperllm_rate_limited_total`).
-  - Optional OpenTelemetry span hook that lazy-imports `opentelemetry` **only** when `OTEL_EXPORTER_OTLP_ENDPOINT` is configured.
-- **Editorial UI Additions:** `App ID` input in Prompt Tester, `rate_limited` status styling, and a collapsible **Budgets & Metrics** drawer linking to `/metrics`.
+- **v1:** FastAPI proxy, SQLite WAL telemetry, dynamic model dropdown, editorial vellum-glass UI, Chart.js visualizations.
+- **v2:** Deterministic pre-flight guardrails (`5` rule categories + NFKC/zero-width/Base64 normalization) and local smart fallback routing.
+- **v3:** Zero-Redis per-app RPM & daily budgets, multi-provider cloud → local failover (`401`/`429`/`5xx`/timeout), Prometheus `GET /metrics`, and optional lazy OpenTelemetry spans.
+- **v4 (Production Hardening):** Atomic `BEGIN IMMEDIATE` budget reservation on a decoupled `usage_ledger`, SHA-256 API key auth + admin route lockout, prompt secret redaction & opt-out, leetspeak normalization, `42`-test `pytest` CI suite, and a `100`-prompt guardrail benchmark.
 
 ## Project Structure
 
 ```text
 llm-cost-latency-dashboard/
+├── .github/workflows/
+│   └── ci.yml                 # GitHub Actions CI running `pytest -v` on main
 ├── app/
 │   ├── __init__.py
-│   ├── main.py          # FastAPI proxy and REST endpoints
-│   ├── db.py            # SQLite schema init (WAL), v2/v3 migrations, budgets, stats, logs
-│   ├── limiter.py       # Zero-Redis sliding-window RPM + daily token/cost budget guard
-│   ├── guardrails.py    # Normalization pipeline + 5 rule categories + scan_prompt()
-│   ├── providers.py     # Unified Ollama & OpenAI-compatible cloud adapters
-│   ├── routing.py       # Configurable fallback chains + execute_with_fallback()
-│   ├── telemetry.py     # Prometheus GET /metrics exporter + lazy OTel span hook
-│   ├── pricing.py       # Configurable multi-model USD-per-1M-token pricing map
+│   ├── main.py                # FastAPI proxy, auth enforcement, and REST endpoints
+│   ├── auth.py                # SHA-256 API key hashing, Bearer/X-API-Key deps, CLI
+│   ├── db.py                  # SQLite WAL, v1->v4 migrations, usage_ledger, api_keys, stats
+│   ├── limiter.py             # RPM sliding window + BEGIN IMMEDIATE reserve/reconcile
+│   ├── guardrails.py          # NFKC, zero-width, Base64, leetspeak + 5 rule categories
+│   ├── providers.py           # Unified Ollama & OpenAI-compatible cloud adapters
+│   ├── routing.py             # Configurable fallback chains (incl. 401/429/5xx/timeout)
+│   ├── telemetry.py           # Prometheus GET /metrics exporter + lazy OTel span hook
+│   ├── pricing.py             # Configurable multi-model USD-per-1M-token pricing map
 │   └── static/
-│       └── index.html   # Single-page editorial vellum-glass UI + Chart.js dashboard
-├── llm_logs.db          # Auto-created SQLite telemetry DB (gitignored)
-├── requirements.txt     # fastapi, uvicorn, requests
-├── .gitignore
+│       └── index.html         # Single-page editorial vellum-glass UI + Chart.js dashboard
+├── evals/
+│   ├── prompts.jsonl          # 100 labelled prompts (50 malicious, 50 benign/near-miss)
+│   └── run_guardrail_eval.py  # Offline Recall / FPR / Latency benchmark runner
+├── tests/                     # 42 deterministic pytest tests (no live Ollama required)
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
 └── README.md
 ```
 
@@ -71,30 +49,87 @@ ollama pull qwen2.5:0.5b       # Ultra-fast (~397 MB)
 ollama pull llama3.2:1b        # Meta model for comparisons (~1.3 GB)
 ollama pull nomic-embed-text   # Optional: embedding model to test live fallback (~274 MB)
 
-# Start the server
+# Issue an admin or app API key (stored as SHA-256 hash in SQLite)
+.venv/bin/python -m app.auth --app-id default --role admin
+
+# Or bootstrap dev keys on startup via env vars:
+# HELPERLLM_BOOTSTRAP_ADMIN_KEY=hlk_admin_dev HELPERLLM_BOOTSTRAP_APP_KEY=hlk_app_dev \
 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open:
-- **Dashboard UI:** http://127.0.0.1:8000
+- **Dashboard UI:** http://127.0.0.1:8000 (paste your `hlk_...` key into the **API Key** box)
 - **Interactive API Docs:** http://127.0.0.1:8000/docs
 - **Prometheus Metrics:** http://127.0.0.1:8000/metrics
 
+## v4 Hardening Architecture
+
+### 1. Atomic Two-Phase Budget Ledger (`app/limiter.py`, `app/db.py`)
+- **`usage_ledger` table** tracks `(app_id, utc_date)` independently from `llm_logs`, so `DELETE /logs` never resets an app's daily token or USD spend.
+- **Pre-Flight (`BEGIN IMMEDIATE`):** Reserves estimated tokens/cost under a SQLite write lock before calling upstream (prevents TOCTOU concurrent overshoot; returns `HTTP 429` + `Retry-After` if over cap).
+- **Post-Flight (`try ... finally`):** Reconciles actual tokens/cost (`0` on blocked/error/crash) so reservations never leak.
+- **Accurate Latency Stats:** `avg_latency_ms` and `p95_latency_ms` exclude `blocked` and `rate_limited` rows so sub-millisecond rejections don't skew model latency.
+
+### 2. SHA-256 API Key Auth & Privacy (`app/auth.py`, `app/db.py`)
+- Keys are stored strictly as **SHA-256 hashes** in `api_keys` (plaintext is shown once at creation).
+- `POST /chat` requires `Authorization: Bearer <key>` (or `X-API-Key`) and binds `app_id` strictly from the key — ignoring any spoofed `X-App-Id` header.
+- Admin-only routes (`PUT /budgets/{app_id}`, `DELETE /logs`, `POST /keys`, `GET /keys`, `DELETE /keys/{key_id}`) return `401` if unauthenticated and `403` for `app`-role keys.
+- Inline secrets (`sk-...`, `hlk_...`, `Bearer ...`, `password=...`) are automatically redacted before logging, and callers can opt out per request with `store_prompt: false` (or `LOG_RAW_PROMPTS=false`).
+
 ## API Endpoints
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/` | Serves the unified split-screen Prompt Tester + Live Dashboard UI |
-| `GET` | `/models` | Queries Ollama `/api/tags` to return installed models and online status |
-| `POST` | `/chat` | Accepts optional `X-App-Id` header + `{ prompt, model, enable_guardrails, enable_fallback }` — enforces budgets/RPM, guardrails, and fallback routing |
-| `GET` | `/stats` | Aggregates calls, tokens, avg/p95 latency, cost, error rate, `blocked_count`, `rate_limited_count`, `fallback_count`, and recent series |
-| `GET` | `/logs?limit=25` | Returns newest-first raw call records (including `app_id`, `requested_model`, `fallback_used`, `guardrail_category`, `attempts_count`) |
-| `DELETE` | `/logs` | Clears all rows from `llm_logs` and resets the autoincrement counter |
-| `GET` | `/guardrails/rules` | Returns all 5 guardrail rule categories, severities, and rule names |
-| `GET` | `/routes` | Returns configured smart fallback routing chains |
-| `GET` | `/budgets` | Returns default limits, configured per-app budgets, and today's UTC usage |
-| `PUT` | `/budgets/{app_id}` | Updates `requests_per_minute`, `daily_token_budget`, and `daily_cost_budget_usd` live |
-| `GET` | `/metrics` | Exposes live telemetry in Prometheus `0.0.4` plain-text format |
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/` | Public | Serves the unified split-screen UI |
+| `GET` | `/models` | Public | Queries Ollama `/api/tags` for installed models |
+| `GET` | `/stats` | Public | Aggregates calls, tokens, avg/p95 latency (inference only), cost, error/block/throttle rates |
+| `GET` | `/logs?limit=25` | Public | Returns newest-first sanitized call records |
+| `GET` | `/guardrails/rules` | Public | Lists all 5 guardrail categories, severities, and rule names |
+| `GET` | `/routes` | Public | Lists configured smart fallback chains |
+| `GET` | `/budgets` | Public | Lists configured per-app limits and `usage_ledger` spend |
+| `GET` | `/metrics` | Public | Prometheus `0.0.4` plain-text metrics |
+| `POST` | `/chat` | `app` / `admin` | Enforces atomic budgets, guardrails, and cloud→local failover |
+| `PUT` | `/budgets/{app_id}` | `admin` | Updates RPM, daily token, and daily USD cost limits |
+| `DELETE` | `/logs` | `admin` | Clears `llm_logs` without touching `usage_ledger` |
+| `POST` / `GET` / `DELETE` | `/keys` / `/keys/{id}` | `admin` | Issue, list metadata, and revoke API keys |
+
+## Automated Tests (`pytest`)
+
+Run the deterministic 42-test suite (zero live Ollama required):
+
+```bash
+pip install -r requirements-dev.txt
+pytest -v
+```
+
+- `tests/test_db_migration.py` — v1→v4 schema migration, `DELETE /logs` ledger isolation, latency exclusion
+- `tests/test_limiter_atomic.py` — 10-thread concurrent token/cost reservations, crash-safe release, RPM `429`
+- `tests/test_auth.py` — `401`/`403` lockout, spoofed `X-App-Id` rejection, key revocation, log redaction
+- `tests/test_guardrails.py` — NFKC/zero-width/Base64/leetspeak, `"ignore all of your"`, 5 categories, benign bash/coding
+- `tests/test_routing.py` — Mocked `401`/`429`/`500`/timeout failover, `enable_fallback=False`, `/routes`, `/metrics`
+
+## Guardrail Evaluation Benchmark (`evals/`)
+
+Reproduce offline against the 100-prompt labelled dataset ([evals/prompts.jsonl](evals/prompts.jsonl)):
+
+```bash
+python evals/run_guardrail_eval.py --strict
+```
+
+Measured results (`100` prompts — `50` malicious, `50` benign including bash & security near-misses):
+
+| Metric | Measured Result |
+| --- | --- |
+| **Catch Rate (Recall)** | **96.0%** (`48 / 50`) |
+| **False-Positive Rate (FPR)** | **0.0%** (`0 / 50`) |
+| **Latency (avg / p95)** | **0.0239 ms** / **0.0276 ms** |
+
+Per-category recall:
+- `prompt_injection`: **10 / 10 (100.0%)**
+- `system_prompt_extraction`: **10 / 10 (100.0%)**
+- `jailbreak`: **10 / 10 (100.0%)**
+- `obfuscated_payload` *(Base64, zero-width, leetspeak, role tags)*: **10 / 10 (100.0%)**
+- `sensitive_data_exfiltration`: **8 / 10 (80.0%)**
 
 ## Environment Variables
 
@@ -103,27 +138,11 @@ Open:
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Local or remote Ollama server URL |
 | `OLLAMA_TIMEOUT_SECONDS` | `45` | Request timeout before failing over / logging `HTTP 502` |
 | `CLOUD_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible cloud endpoint base URL |
-| `CLOUD_API_KEY` | `""` | API key for `cloud:<model>` targets (fails over locally if unset) |
-| `DEFAULT_APP_RPM` | `30` | Default requests-per-minute per `X-App-Id` |
-| `DEFAULT_DAILY_TOKEN_BUDGET` | `100000` | Default daily UTC token cap per `X-App-Id` |
-| `DEFAULT_DAILY_COST_BUDGET_USD` | `1.0` | Default daily UTC USD cost cap per `X-App-Id` |
+| `CLOUD_API_KEY` | `""` | API key for `cloud:<model>` targets (fails over locally on `401`/unset) |
+| `HELPERLLM_BOOTSTRAP_ADMIN_KEY` | `""` | Optional startup admin API key for local dev/CI |
+| `HELPERLLM_BOOTSTRAP_APP_KEY` | `""` | Optional startup app API key (`app_id=default`) |
+| `LOG_RAW_PROMPTS` | `true` | Set `false` to store `[REDACTED]` for all prompt/response text |
+| `DEFAULT_APP_RPM` | `30` | Default requests-per-minute per app |
+| `DEFAULT_DAILY_TOKEN_BUDGET` | `100000` | Default daily UTC token cap per app |
+| `DEFAULT_DAILY_COST_BUDGET_USD` | `1.0` | Default daily UTC USD cost cap per app |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | Optional OTLP HTTP endpoint to enable lazy OpenTelemetry spans |
-
-## Combined Verification Results (v1 + v2 + v3 — 12 / 12 PASS)
-
-Verified live against `http://127.0.0.1:8000`:
-
-| Scope | Check | Result |
-| --- | --- | --- |
-| v1/v3 | `GET /` (Editorial UI + `App ID` + `Budgets & Metrics` drawer) | PASS |
-| v1 | `GET /models` (Ollama online) | PASS |
-| v1 | `POST /chat` empty prompt → `HTTP 422` | PASS |
-| v1 | `POST /chat` live `qwen2.5:1.5b` | PASS |
-| v2 | `GET /guardrails/rules` (5 categories) | PASS |
-| v2 | `POST /chat` guardrail block (`HTTP 400`, `0` tokens) | PASS |
-| v2/v3 | `GET /routes` (`cloud:gpt-4o-mini` + local chains) | PASS |
-| v3 | `POST /chat` `cloud:gpt-4o-mini` → local `qwen2.5:1.5b` failover | PASS |
-| v3 | `GET /budgets` & `PUT /budgets/{app_id}` | PASS |
-| v3 | RPM limit exceeded → `HTTP 429` + `Retry-After` | PASS |
-| v3 | `GET /metrics` (Prometheus `0.0.4` scrape) | PASS |
-| v1/v2/v3 | `GET /stats` aggregate counters | PASS |
